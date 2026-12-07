@@ -80,7 +80,7 @@ _PERSON_UPDATE = """
 
 def _resolve_people(cur, comp: ParsedCompetition, seen_on: date | None,
                     previous: dict[str, int]) -> dict[str, int]:
-    """Map each local competitor id to a global person_id.
+    """Map each local competitor id to a global person_id (a few statements per competition).
 
     1. Has Server_ID -> upsert on server_id (the reliable path; merges "John"/"Jack").
     2. No Server_ID  -> reuse this competition's previous mapping if re-scraping,
@@ -91,68 +91,113 @@ def _resolve_people(cur, comp: ParsedCompetition, seen_on: date | None,
     with_id = [a for a in comp.aliases.values() if a.server_id]
     without = [a for a in comp.aliases.values() if not a.server_id]
 
-    for a in with_id:
+    if with_id:
+        # One row per server_id: an upsert can't touch the same row twice in one statement.
+        by_sid = {}
+        for a in with_id:
+            by_sid.setdefault(a.server_id, a)
+        rows = list(by_sid.values())
         cur.execute(
             f"""insert into people (server_id, first_name, last_name, full_name, name_key,
                                     gender, pro_am_status, studio, last_seen_on)
-                values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                select t.*, %s::date
+                from unnest(%s::bigint[], %s::text[], %s::text[], %s::text[], %s::text[],
+                            %s::text[], %s::text[], %s::text[])
+                     as t(server_id, first_name, last_name, full_name, name_key,
+                          gender, pro_am_status, studio)
                 on conflict (server_id) do update set {_PERSON_UPDATE}
-                returning person_id""",
-            (a.server_id, a.first_name, a.last_name, a.full_name, name_key(a.full_name),
-             a.gender, a.pro_am_status, a.studio, seen_on),
+                returning server_id, person_id""",
+            (seen_on,
+             [a.server_id for a in rows], [a.first_name for a in rows], [a.last_name for a in rows],
+             [a.full_name for a in rows], [name_key(a.full_name) for a in rows],
+             [a.gender for a in rows], [a.pro_am_status for a in rows], [a.studio for a in rows]),
         )
-        out[a.competitor_id] = cur.fetchone()[0]
+        pid_by_sid = dict(cur.fetchall())
+        for a in with_id:
+            out[a.competitor_id] = pid_by_sid[a.server_id]
 
     if without:
         keys = list({name_key(a.full_name) for a in without})
         cur.execute("select name_key, array_agg(person_id) from people where name_key = any(%s) group by name_key",
                     (keys,))
-        existing = {k: ids for k, ids in cur.fetchall()}
+        existing = {k: list(ids) for k, ids in cur.fetchall()}
+
+        new: list = []          # aliases that need a brand-new person
+        first_new: dict = {}    # name_key -> first new alias with that name in this competition
         for a in without:
             if a.competitor_id in previous:
                 out[a.competitor_id] = previous[a.competitor_id]
                 continue
-            ids = existing.get(name_key(a.full_name)) or []
+            k = name_key(a.full_name)
+            ids = existing.get(k) or []
             if len(ids) == 1:
                 out[a.competitor_id] = ids[0]
+            elif ids:                  # ambiguous name: never guess, make a new person
+                new.append(a)
+            elif k in first_new:       # same new name twice here: share the first one's person
                 continue
+            else:
+                new.append(a)
+                first_new[k] = a
+
+        if new:
+            # Reserve ids first: rows returned by a multi-row insert have no guaranteed order.
+            cur.execute("select nextval(pg_get_serial_sequence('people', 'person_id')) "
+                        "from generate_series(1, %s)", (len(new),))
+            new_ids = [r[0] for r in cur.fetchall()]
+            for a, pid in zip(new, new_ids):
+                out[a.competitor_id] = pid
             cur.execute(
-                """insert into people (first_name, last_name, full_name, name_key,
+                """insert into people (person_id, first_name, last_name, full_name, name_key,
                                        gender, pro_am_status, studio, last_seen_on)
-                   values (%s, %s, %s, %s, %s, %s, %s, %s) returning person_id""",
-                (a.first_name, a.last_name, a.full_name, name_key(a.full_name),
-                 a.gender, a.pro_am_status, a.studio, seen_on),
+                   overriding system value
+                   select t.*, %s::date
+                   from unnest(%s::bigint[], %s::text[], %s::text[], %s::text[], %s::text[],
+                               %s::text[], %s::text[], %s::text[])
+                        as t(person_id, first_name, last_name, full_name, name_key,
+                             gender, pro_am_status, studio)""",
+                (seen_on, new_ids,
+                 [a.first_name for a in new], [a.last_name for a in new], [a.full_name for a in new],
+                 [name_key(a.full_name) for a in new], [a.gender for a in new],
+                 [a.pro_am_status for a in new], [a.studio for a in new]),
             )
-            out[a.competitor_id] = cur.fetchone()[0]
-            if not ids:
-                existing[name_key(a.full_name)] = [out[a.competitor_id]]
+            # Same-name aliases without a Server_ID in this competition share the first one's person.
+            for a in without:
+                if a.competitor_id not in out:
+                    out[a.competitor_id] = out[first_new[name_key(a.full_name)].competitor_id]
     return out
 
 
 def _resolve_judges(cur, comp: ParsedCompetition) -> dict[int, int]:
-    out = {}
-    for local_id, (_letter, first, last, full) in comp.judges.items():
-        cur.execute(
-            """insert into judges (name_key, first_name, last_name, full_name) values (%s, %s, %s, %s)
-               on conflict (name_key) do update set full_name = excluded.full_name
-               returning judge_id""",
-            (name_key(full), first, last, full),
-        )
-        out[local_id] = cur.fetchone()[0]
-    return out
+    if not comp.judges:
+        return {}
+    by_key = {}
+    for _letter, first, last, full in comp.judges.values():
+        by_key.setdefault(name_key(full), (first, last, full))
+    keys = list(by_key)
+    cur.execute(
+        """insert into judges (name_key, first_name, last_name, full_name)
+           select * from unnest(%s::text[], %s::text[], %s::text[], %s::text[])
+           on conflict (name_key) do update set full_name = excluded.full_name
+           returning name_key, judge_id""",
+        (keys, [by_key[k][0] for k in keys], [by_key[k][1] for k in keys], [by_key[k][2] for k in keys]),
+    )
+    id_by_key = dict(cur.fetchall())
+    return {local_id: id_by_key[name_key(v[3])] for local_id, v in comp.judges.items()}
 
 
 def _resolve_dances(cur, comp: ParsedCompetition) -> dict[str, int]:
-    out = {}
-    for name, abbrev in comp.dances.items():
-        cur.execute(
-            """insert into dances (name, abbreviation) values (%s, %s)
-               on conflict (name) do update set abbreviation = coalesce(dances.abbreviation, excluded.abbreviation)
-               returning dance_id""",
-            (name, abbrev),
-        )
-        out[name] = cur.fetchone()[0]
-    return out
+    if not comp.dances:
+        return {}
+    names = list(comp.dances)
+    cur.execute(
+        """insert into dances (name, abbreviation)
+           select * from unnest(%s::text[], %s::text[])
+           on conflict (name) do update set abbreviation = coalesce(dances.abbreviation, excluded.abbreviation)
+           returning name, dance_id""",
+        (names, [comp.dances[n] for n in names]),
+    )
+    return dict(cur.fetchall())
 
 
 # --- load one competition ----------------------------------------------------
