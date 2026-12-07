@@ -10,7 +10,9 @@ from psycopg.types.json import Jsonb
 
 from .parse import ParsedCompetition, name_key
 
-SCHEMA_PATH = Path(__file__).resolve().parent.parent / "sql" / "schema.sql"
+SQL_DIR = Path(__file__).resolve().parent.parent / "sql"
+SCHEMA_PATH = SQL_DIR / "schema.sql"
+ANALYSIS_PATH = SQL_DIR / "analysis.sql"   # views only; rebuilt every run
 
 COMPETITION_COLS = ("comp_year_id", "competition_id", "name", "year", "start_date", "end_date",
                     "city", "state", "organizers", "website", "results_published_at")
@@ -29,6 +31,7 @@ def connect(dsn: str) -> psycopg.Connection:
 def init_schema(conn: psycopg.Connection) -> None:
     with conn.transaction():
         conn.execute(SCHEMA_PATH.read_text())
+        conn.execute(ANALYSIS_PATH.read_text())
 
 
 def upsert_competitions(conn: psycopg.Connection, rows: list[dict]) -> None:

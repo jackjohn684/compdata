@@ -33,6 +33,35 @@ select dance, judge, mark from marks_detail
 where comp_year_id = 1488 and couple_id = 'C4' and round_name = 'Final';
 ```
 
+### Analysis views ([sql/analysis.sql](sql/analysis.sql))
+
+Ready-to-paste queries using these are in [sql/examples.sql](sql/examples.sql).
+
+| View | One row per | Answers |
+|---|---|---|
+| `couple_event_results` | couple × event | how far they got, final place, `approx_place`, `score` |
+| `person_event_results` | dancer × event | the same, per dancer, with partner, competition and date |
+| `person_season_summary` | dancer × year | events, finals, wins, average score, recall rate, partners |
+| `final_marks` / `prelim_marks` | judge's mark | the mark next to the other judges' average for the same couple |
+| `judge_final_agreement` | judge | how closely their final placements match the rest of the panel |
+| `judge_recall_agreement` | judge | how often their recalls match who actually advanced |
+| `judge_person_marks` | judge × dancer | whether a judge marks you better or worse than the rest of the panel |
+| `judge_studio_marks` | judge × studio | the same, grouped by the leader's studio |
+
+- **`score`** puts every event on one scale: 1.0 = won, 0.0 = last. Couples cut in a prelim
+  share the places below everyone who advanced. For example, cut from 23 to 13 means
+  `approx_place` 18.5.
+- **Deviation** compares a judge with the *other* judges on the same couple in the same dance.
+  For finals, negative = the judge placed them better than the panel did. For recalls,
+  positive = the judge recalled them more often.
+- **Caveats:**
+  - Judges are matched by name, so spelling variants ("Dan" / "Daniel Messenger") count
+    as separate judges (example 10 lists candidates).
+  - Studios are free text ("Island Style Dance" vs "… Studio").
+  - Per-judge-per-dancer numbers from only a few marks are mostly noise.
+- The views are dropped and rebuilt on every pipeline run. Save your own views in a separate
+  file rather than building them on top of these, or a rebuild will drop them.
+
 ### Identifying people
 
 The site's competitor IDs (`A863`) are local to one competition's scoring database: `A863` is
