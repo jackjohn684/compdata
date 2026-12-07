@@ -3,7 +3,7 @@
  * Every view is a fixed, read-only query; visitors only choose people, events and filters.
  * Names come from a third-party site, so they're always inserted as text (never as HTML).
  * Routes:  #/dancer/:id   #/judges-me/:id   #/h2h/:a/:b   #/event/:comp/:event
- *          #/leaderboard/:year   #/judges
+ *          #/leaderboard/:year/:status/:style/:age   #/judges
  */
 (() => {
   "use strict";
@@ -582,36 +582,61 @@
   const initials = (name) => String(name || "").split(/\s+/).map((w) => w[0] || "").join("").toUpperCase();
 
   // Leaderboard ---------------------------------------------------------------------------
-  async function viewLeaderboard([year], root) {
+  const STYLES = ["Latin", "Standard", "Smooth", "Rhythm", "Multi-style"];
+  const AGE_GROUPS = ["All ages", "Adult", "Collegiate", "Youth", "Junior", "Pre-teen",
+    "Senior I", "Senior II", "Senior III", "Senior IV"];
+  async function viewLeaderboard([year, status, style, age], root) {
     const comps = await loadedCompetitions();
     const years = [...new Set(comps.map((c) => c.year).filter(Boolean))].sort((a, b) => b - a);
     year = year || years[0];
-    const yearSel = h("select", {}, years.map((y) => h("option", { value: y }, y)));
-    yearSel.value = year || "";
-    yearSel.addEventListener("change", () => go("leaderboard", yearSel.value));
-    const minSel = h("select", {}, [3, 5, 10, 20].map((n) => h("option", { value: n }, `${n}+ events`)));
-    minSel.value = "5";
+    status = status === "professional" ? "professional" : "amateur";
+    style = STYLES.includes(style) ? style : "Latin";
+    age = AGE_GROUPS.includes(age) ? age : "Adult";
+    const select = (options, value) => {
+      const el = h("select", {}, options.map(([v, label]) => h("option", { value: v }, label)));
+      el.value = String(value ?? "");
+      return el;
+    };
+    const yearSel = select(years.map((y) => [y, y]), year);
+    const statusSel = select([["amateur", "Amateur"], ["professional", "Professional"]], status);
+    const styleSel = select(STYLES.map((x) => [x, x]), style);
+    const ageSel = select(AGE_GROUPS.map((x) => [x, x]), age);
+    const minSel = select([1, 2, 3, 5].map((n) => [n, `${n}+ events`]), 2);
+    for (const el of [yearSel, statusSel, styleSel, ageSel]) {
+      el.addEventListener("change", () => go("leaderboard", yearSel.value, statusSel.value, styleSel.value, ageSel.value));
+    }
     root.append(h("h1", {}, "Leaderboard"),
-      h("p", { class: "intro" }, "Dancers ranked by average score for the season: 1.0 means they won every event, 0.0 means last every time. Recall rate is the share of prelim rounds they were recalled from."),
-      h("div", { class: "controls" }, h("label", { class: "field" }, "Season", yearSel), h("label", { class: "field" }, "Minimum", minSel)));
+      h("p", { class: "intro" }, "Couples ranked by a rating built from who they finished ahead of. Beating strong couples counts for more than winning a small field. 1500 is average; a couple rated 200 points higher is expected to finish ahead about 3 times out of 4."),
+      h("div", { class: "controls" },
+        h("label", { class: "field" }, "Season", yearSel),
+        h("label", { class: "field" }, "Division", statusSel),
+        h("label", { class: "field" }, "Style", styleSel),
+        h("label", { class: "field" }, "Age group", ageSel),
+        h("label", { class: "field" }, "Minimum", minSel)));
     const out = h("div", {});
-    root.append(out);
+    root.append(out, h("details", { class: "small muted" },
+      h("summary", {}, "How the rating works"),
+      h("p", {}, "Each multi-dance event becomes a set of head-to-heads: a couple beat everyone who finished below them (final placement, or got further before being cut) and lost to everyone above. Couples cut in the same round weren't ranked against each other, so those pairs don't count. Single-dance events aren't included."),
+      h("p", {}, "The rating is the one that best explains every head-to-head in the season (a Bradley-Terry model), so results connect across competitions: if A beats B in one city and B beats C in another, A is rated above C. Couples with few results stay closer to 1500 until there's more evidence."),
+      h("p", {}, "Age group and style come from event names, which vary between organizers, so a few events may be grouped imperfectly. A couple is matched across competitions by the same two people or the same two names.")));
     if (!year) { out.append(empty("No seasons loaded yet.")); return; }
     const draw = async () => {
       out.replaceChildren(loading("leaderboard"));
       try {
-        const rows = await q(db.from("person_season_summary").select("*").eq("year", year)
-          .gte("events", Number(minSel.value)).order("avg_score", { ascending: false }).limit(100));
+        const rows = await q(db.from("couple_ratings")
+          .select("leader_id,follower_id,leader_name,follower_name,rating,events,finals,wins,beat,lost_to,last_competed")
+          .eq("year", year).eq("status", status).eq("style", style).eq("age_group", age)
+          .gte("events", Number(minSel.value)).order("rating", { ascending: false }).limit(100));
         out.replaceChildren(rows.length ? table([
           { label: "#", num: true, render: (r) => rows.indexOf(r) + 1 },
-          { label: "Dancer", render: (r) => link(`#/dancer/${r.person_id}`, r.full_name) },
-          { label: "Comps", key: "competitions", num: true },
+          { label: "Couple", render: (r) => [link(`#/dancer/${r.leader_id}`, r.leader_name), " & ", link(`#/dancer/${r.follower_id}`, r.follower_name)] },
+          { label: "Rating", num: true, render: (r) => fixed(r.rating, 0) },
           { label: "Events", key: "events", num: true },
           { label: "Finals", key: "finals", num: true },
           { label: "Wins", key: "wins", num: true },
-          { label: "Avg score", num: true, render: (r) => fixed(r.avg_score, 3) },
-          { label: "Recall rate", num: true, render: (r) => pct(r.recall_rate) },
-        ], rows) : empty("Nobody with that many events yet."));
+          { label: "Head-to-head", num: true, title: "Couples finished ahead of – couples finished behind", render: (r) => `${r.beat}–${r.lost_to}` },
+          { label: "Last competed", nowrap: true, render: (r) => fmtDate(r.last_competed) },
+        ], rows) : empty("No couples in this division yet. Try another age group, or a lower minimum."));
       } catch (e) { out.replaceChildren(errorBox(e)); }
     };
     minSel.addEventListener("change", draw);
@@ -678,7 +703,7 @@
           "judges-me": "Which judges mark a dancer up or down",
           h2h: "Two dancers, every event they shared",
           event: "The full marks grid for any event",
-          leaderboard: "Best average finish this season",
+          leaderboard: "Top couples by style and age group",
           judges: "How each judge agrees with the panel",
         })[v.key])))),
     );
@@ -701,7 +726,7 @@
   };
   function go(...parts) {
     while (parts.length && (parts[parts.length - 1] === "" || parts[parts.length - 1] == null)) parts.pop();
-    location.hash = "#/" + parts.join("/");
+    location.hash = "#/" + parts.map((p) => encodeURIComponent(p)).join("/");
   }
   let renderSeq = 0;
   async function render() {

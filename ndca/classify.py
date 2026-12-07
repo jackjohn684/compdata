@@ -1,7 +1,8 @@
 """Decide which events to keep: only amateur and professional events.
 
-Excluded: pro-am, mixed amateur, formation teams, and show-style events (showdance, cabaret,
-theatre arts, solos, showcases).
+Excluded: pro-am, mixed amateur, formation teams, show-style events (showdance, cabaret,
+theatre arts, solos, showcases), and single-dance events (mostly pro-am syllabus heats; the
+site marks them Classification "Single").
 
 Two layers:
   1. classify_event_name(): regex rules on the event name, applied BEFORE fetching
@@ -60,12 +61,14 @@ def couple_member_ids(ev: dict) -> set[str]:
 
 def classify_event(ev: dict, status: dict[str, str | None]) -> str:
     """Return a kept category ('amateur', 'professional', 'open', 'team') or an
-    exclusion reason ('pro_am', 'mixed_amateur', 'show').
+    exclusion reason ('single_dance', 'pro_am', 'mixed_amateur', 'show').
 
     status maps competitor_id -> Pro_Am_Status ('A', 'P', or None if unknown).
     """
     if any(rnd.get("Scoring_Method") == "Solos" for rnd in ev.get("Rounds") or []):
         return "show"
+    if ev.get("Classification") == "Single":
+        return "single_dance"
 
     kinds: set[str] = set()
     per_round: dict[tuple[int, str], set[str]] = defaultdict(set)

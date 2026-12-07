@@ -292,3 +292,45 @@ def refresh_analysis(conn: psycopg.Connection) -> None:
     """Recompute the precomputed (materialized) analysis views."""
     with conn.transaction():
         conn.execute("select refresh_analysis()")
+
+
+def load_rating_inputs(conn: psycopg.Connection) -> list:
+    """Every couple's finish in every stored event, for ndca.ratings."""
+    from .parse import name_key
+    from .ratings import Result
+    rows = conn.execute("""
+        select comp.year, comp.comp_year_id, e.event_id, e.name, e.category, comp.start_date,
+               c.leader_id, c.follower_id, l.full_name, f.full_name, cer.approx_place, cer.final_place
+        from couple_event_results cer
+        join couples c on c.comp_year_id = cer.comp_year_id and c.couple_id = cer.couple_id
+        join people l on l.person_id = c.leader_id
+        join people f on f.person_id = c.follower_id
+        join events e on e.comp_year_id = cer.comp_year_id and e.event_id = cer.event_id
+        join competitions comp on comp.comp_year_id = cer.comp_year_id
+        where comp.year is not null and cer.approx_place is not null
+          and e.classification is distinct from 'Single'
+    """).fetchall()
+    return [Result(year, cyi, eid, name, cat, start, (lid, fid), (name_key(ln), name_key(fn)),
+                   float(place), final)
+            for year, cyi, eid, name, cat, start, lid, fid, ln, fn, place, final in rows]
+
+
+def replace_couple_ratings(conn: psycopg.Connection, divisions: list) -> int:
+    """Replace the couple_ratings table with freshly computed divisions."""
+    ids = {c for d in divisions for couple in d.stats for c in couple}
+    with conn.transaction(), conn.cursor() as cur:
+        names = dict(cur.execute("select person_id, full_name from people where person_id = any(%s)",
+                                 (list(ids),)).fetchall())
+        rows = []
+        for d in divisions:
+            ranked = sorted(d.stats.items(), key=lambda kv: -kv[1].rating)
+            for rank, ((lid, fid), s) in enumerate(ranked, 1):
+                rows.append((d.year, d.status, d.style, d.age_group, lid, fid, names.get(lid),
+                             names.get(fid), round(s.rating, 1), rank, s.events, s.finals, s.wins,
+                             s.beat, s.lost_to, s.last_date))
+        cur.execute("delete from couple_ratings")
+        _copy(cur, "couple_ratings",
+              ("year", "status", "style", "age_group", "leader_id", "follower_id", "leader_name",
+               "follower_name", "rating", "rank", "events", "finals", "wins", "beat", "lost_to",
+               "last_competed"), rows)
+    return len(rows)

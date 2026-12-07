@@ -100,6 +100,14 @@ def cmd_sync(args) -> int:
         except Exception:
             log.exception("refreshing analysis views failed (results are stored; next run retries)")
 
+    try:  # cheap enough to rebuild every run (analysis.sql recreates its inputs each run anyway)
+        from .ratings import compute
+        t0 = time.monotonic()
+        n = db.replace_couple_ratings(conn, compute(db.load_rating_inputs(conn)))
+        log.info("couple ratings rebuilt: %d rows (%.0fs)", n, time.monotonic() - t0)
+    except Exception:
+        log.exception("couple ratings failed (results are unaffected; next run retries)")
+
     try:
         n = db.update_ndca_numbers(conn, client.leaderboard_people())
         log.info("NDCA numbers updated for %d people", n)

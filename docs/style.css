@@ -181,3 +181,7 @@ tr.hl td { background: var(--highlight); }
   .tile .value { font-size: 1.25rem; }
   th, td { padding: 6px 8px; }
 }
+
+details { margin: 16px 0; max-width: 75ch; }
+details summary { cursor: pointer; color: var(--link); }
+details p { margin-top: 8px; }

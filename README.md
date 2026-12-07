@@ -49,6 +49,7 @@ Ready-to-paste queries using these are in [sql/examples.sql](sql/examples.sql).
 | `judge_person_marks(person_id)` | judge | the same for one dancer |
 | `head_to_head(a, b)` | event | every event two dancers both danced, and who finished higher |
 | `search_people(q)` | person | find someone by any name they've used, including their leaderboard name |
+| `couple_ratings` (table) | couple × year × division | strength rating and rank for the leaderboard (below) |
 
 ⚡ = precomputed (materialized), because Supabase stops public API queries after a few seconds.
 The scraper refreshes them after loading new results (`refresh_analysis()`).
@@ -67,6 +68,26 @@ The scraper refreshes them after loading new results (`refresh_analysis()`).
 - The views are dropped and rebuilt on every pipeline run. Save your own views in a separate
   file rather than building them on top of these, or a rebuild will drop them.
 
+### Couple ratings ([ndca/ratings.py](ndca/ratings.py))
+
+The website's leaderboard ranks **couples** within a division: amateur or professional, style
+(Standard, Latin, Smooth, Rhythm, Multi-style), and age group (Adult, Youth, Senior I, …, or
+All ages). The scraper rebuilds the `couple_ratings` table at the end of every run.
+
+- Every event becomes head-to-heads: a couple beat everyone who finished below them and lost
+  to everyone above. Couples cut in the same round aren't compared with each other.
+- The rating is a Bradley-Terry fit of a whole season's head-to-heads, on the Elo scale: 1500
+  is average, +200 means finishing ahead about 76% of the time. Beating strong couples counts
+  more than winning a small field, and results connect across competitions.
+- Each head-to-head counts 1/sqrt(n−1) of a game in an n-couple event, and every couple gets 2
+  virtual wins and 2 virtual losses against a 1500 couple, so a single result can't put a
+  couple at the top.
+- Style and age group are parsed from event names ([ndca/divisions.py](ndca/divisions.py)).
+  Events without an age marker count as Adult. "Open" events (amateur and professional couples)
+  count in both leaderboards.
+- A couple is the same across competitions when both people match **or** both names match
+  exactly, because ndcapremier sometimes gives a dancer a new `Server_ID`.
+
 ### Website ([docs/](docs/))
 
 A static page on GitHub Pages that reads the database directly from the browser using
@@ -82,9 +103,10 @@ To publish: Settings → Pages → *Deploy from a branch* → `main`, folder `/d
 
 The site's competitor IDs (`A863`) are local to one competition's scoring database: `A863` is
 Aiden Aagard at Utah DanceSport but someone else at US Nationals. Each competitor profile also
-carries a global **`Server_ID`** that doesn't change across competitions, organizers, or the
+carries a **`Server_ID`** that usually stays the same across competitions, organizers, and the
 name someone entered under. For example, John Leonard and Jack Leonard are both 21577. That's
-the key for `people`.
+the key for `people`. It isn't perfect: some dancers have been given a second `Server_ID`
+(Iakob Kupunia has two), and they currently appear as two people.
 
 - About 80% of dancers have a `Server_ID`. The rest are matched by normalized name: an existing
   person is reused only when exactly one person has that name, otherwise a new one is created.
@@ -104,7 +126,10 @@ the key for `people`.
 
 ## How events are filtered ([ndca/classify.py](ndca/classify.py))
 
-An event is kept only if **every couple in it is two amateurs or two professionals**, based on
+**Single-dance events are excluded** (the event feed marks them `Classification: "Single"`):
+they're mostly pro-am syllabus heats. Only multi-dance events are kept.
+
+Otherwise an event is kept only if **every couple in it is two amateurs or two professionals**, based on
 each dancer's `Pro_Am_Status` from their profile. Mixed amateur is the exception, since it's
 also two amateurs: it's caught by name (`MAM`, `MxAm`, …) or by one amateur dancing with 2+
 partners in the same round.

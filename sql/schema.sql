@@ -201,3 +201,38 @@ join judges j on j.judge_id = m.judge_id
 join couples cp on cp.comp_year_id = m.comp_year_id and cp.couple_id = m.couple_id
 left join people l on l.person_id = cp.leader_id
 left join people f on f.person_id = cp.follower_id;
+
+-- Single-dance events are no longer kept (mostly pro-am syllabus heats). Remove any stored
+-- before that rule; rounds, marks and placements go with them (on delete cascade).
+-- A no-op once they're gone. The first run deletes a lot of marks, so lift the statement
+-- timeout for this transaction (outside a transaction, e.g. the SQL editor, it's just a warning).
+set local statement_timeout = 0;
+with gone as (
+    delete from events where classification = 'Single' returning comp_year_id
+)
+update competitions c
+set events_kept = (select count(*) from events e where e.comp_year_id = c.comp_year_id)
+where c.comp_year_id in (select distinct comp_year_id from gone);
+
+-- Couple ratings for the leaderboard (ndca/ratings.py), rebuilt by the scraper on every run.
+create table if not exists couple_ratings (
+    year           integer not null,
+    status         text not null,                    -- amateur / professional
+    style          text not null,                    -- Standard / Latin / Smooth / Rhythm / Multi-style
+    age_group      text not null,                    -- Adult, Youth, Senior I, ... or 'All ages'
+    leader_id      bigint not null references people,
+    follower_id    bigint not null references people,
+    leader_name    text,
+    follower_name  text,
+    rating         numeric(6,1) not null,            -- Elo scale: 1500 = average
+    rank           integer not null,                 -- within (year, status, style, age_group)
+    events         integer not null,
+    finals         integer not null,
+    wins           integer not null,
+    beat           integer not null,                 -- head-to-heads: couples finished ahead of
+    lost_to        integer not null,                 -- couples finished behind
+    last_competed  date,
+    primary key (year, status, style, age_group, leader_id, follower_id)
+);
+create index if not exists couple_ratings_leader_idx on couple_ratings (leader_id);
+create index if not exists couple_ratings_follower_idx on couple_ratings (follower_id);
