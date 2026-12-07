@@ -346,11 +346,12 @@
 
   // Dancer --------------------------------------------------------------------------------
   async function viewDancer([id], root) {
-    root.append(
+    // Native append() would print a skipped null as the text "null"; the helper drops it.
+    append(root, [
       id ? null : h("h1", {}, "Dancer results"),
       id ? null : h("p", { class: "intro" }, "Search for a dancer by any name they've competed under. You'll see their season, every event and how they placed."),
       h("div", { class: "controls" }, personPicker({ label: "Dancer", onPick: (r) => go("dancer", r.person_id) })),
-    );
+    ]);
     if (!id) return;
     const body = h("div", {}, loading("results"));
     root.append(body);
@@ -408,11 +409,12 @@
 
   // Judges & me ---------------------------------------------------------------------------
   async function viewJudgesMe([id], root) {
-    root.append(
+    // Native append() would print a skipped null as the text "null"; the helper drops it.
+    append(root, [
       id ? null : h("h1", {}, "Judges & me"),
       id ? null : h("p", { class: "intro" }, "How each judge marks a dancer compared with the other judges on the same panels, in recalls and in finals."),
       h("div", { class: "controls" }, personPicker({ label: "Dancer", onPick: (r) => go("judges-me", r.person_id) })),
-    );
+    ]);
     if (!id) return;
     const body = h("div", {}, loading("judges"));
     root.append(body);
@@ -707,7 +709,10 @@
     const [key = "", ...args] = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
     const view = ROUTES[key] || viewHome;
     nav.replaceChildren(...VIEWS.map((v) => h("a", { href: `#/${v.key}`, "aria-current": v.key === key ? "page" : null }, v.label)));
-    app.replaceChildren();
+    // Each render draws into its own container, so a slow view from a previous page
+    // finishes into a detached element instead of the current page.
+    const root = h("div", {});
+    app.replaceChildren(root);
     const mine = ++renderSeq;
     if (!db) {
       root.append(h("h1", {}, "Almost ready"), h("p", { class: "error" },
@@ -715,7 +720,8 @@
       return;
     }
     try {
-      await view(args.filter(Boolean));
+      // Keep argument positions: "#/h2h//512" means dancer A empty, dancer B = 512.
+      await view(args, root);
     } catch (e) {
       if (mine === renderSeq) root.append(errorBox(e));
     }
