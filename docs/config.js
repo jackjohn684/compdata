@@ -6,5 +6,5 @@
 // the database password here.
 window.COMPDATA_CONFIG = {
   supabaseUrl: "https://cwthaazuuywlilesqmsv.supabase.co",
-  supabaseKey: "",
+  supabaseKey: "sb_publishable_nGTKIShgNNjRF3AXlajpmQ_VRUq1A9a",
 };
