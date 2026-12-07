@@ -1,0 +1,105 @@
+# compdata: NDCA Premier results pipeline
+
+Scrapes ballroom competition results from [ndcapremier.com](https://ndcapremier.com) into
+Postgres (Supabase) on a daily GitHub Actions schedule. Only **amateur and professional couple
+events** are stored. Pro-am, mixed amateur, formation teams, and show events (showdance,
+cabaret, theatre arts, solos, showcases) are skipped.
+
+## Data model
+
+| Table | One row per |
+|---|---|
+| `competitions` | competition-year (`comp_year_id` = the site's `cyi`) |
+| `people` | dancer, global across competitions (keyed by the site's `Server_ID`) |
+| `person_aliases` | dancer at one competition: local id (`A863`), name and studio as entered there |
+| `judges` / `competition_judges` | judge (global, by name) / judge on a competition's panel |
+| `dances` | dance ("Amer. Cha Cha", "Waltz", ...) |
+| `events` → `rounds` | event, and its rounds (Round 1 … Final) |
+| `couples` | couple entry at a competition: leader, follower, bib |
+| **`marks`** | one judge's mark for one couple in one dance of one round |
+| `placements` | couple's outcome in a round: final place, or recalled yes/no |
+| `dance_placements` | couple's place in each dance of a final |
+
+Mark values: in `Prelims` rounds 1 = recalled, 0 = not; in `Skated` rounds (finals) the
+judge's placement. Views `person_results` and `marks_detail` add readable names.
+
+```sql
+-- Everything one person has danced, whatever name they entered under
+select competition, start_date, event_name, round_name, place, recalled, partner_name
+from person_results where server_id = 21577 order by start_date;
+
+-- How each judge placed a couple across a final
+select dance, judge, mark from marks_detail
+where comp_year_id = 1488 and couple_id = 'C4' and round_name = 'Final';
+```
+
+### Identifying people
+
+The site's competitor IDs (`A863`) are local to one competition's scoring database: `A863` is
+Aiden Aagard at Utah DanceSport but someone else at US Nationals. Each competitor profile also
+carries a global **`Server_ID`** that doesn't change across competitions, organizers, or the
+name someone entered under. For example, John Leonard and Jack Leonard are both 21577. That's
+the key for `people`.
+
+- About 80% of dancers have a `Server_ID`. The rest are matched by normalized name: an existing
+  person is reused only when exactly one person has that name, otherwise a new one is created.
+- `ndca_number` is filled from the Premier leaderboard feed (`/feed/circuit/season/`), which
+  lists everyone ranked in any season with their NDCA number. Unranked dancers have none.
+- Judges have no global ID, so they're matched by name.
+
+## How the site's API works (undocumented, reverse-engineered from `/results/results.js`)
+
+| Request | Returns |
+|---|---|
+| `/feed/compyears/` | every competition-year (~2,400); `Publish_Results`, `Publish_Dates.Results` |
+| `/feed/results/?cyi=1488&list=events` | `[{ID, Name}]` for every event in a competition |
+| `/feed/results/?cyi=1488&event=70` | one event: rounds → dances → judges + every couple's marks |
+| `/feed/results/?cyi=1488&id=A863` | one competitor: `Server_ID`, `Pro_Am_Status` (A/P), gender, studio |
+| `/feed/circuit/season/?season=43` | leaderboard: participants with `ID` (= `Server_ID`) and `NDCA_Number` |
+
+## How events are filtered ([ndca/classify.py](ndca/classify.py))
+
+An event is kept only if **every couple in it is two amateurs or two professionals**, based on
+each dancer's `Pro_Am_Status` from their profile. Mixed amateur is the exception, since it's
+also two amateurs: it's caught by name (`MAM`, `MxAm`, …) or by one amateur dancing with 2+
+partners in the same round.
+
+Before fetching, a name pre-filter skips obvious pro-am, show, mixed amateur and formation
+events to save requests (Emerald Ball 2026 lists 4,410 events, mostly pro-am). A name allowlist
+on "Amateur" wouldn't work, because most amateur events don't say it: only 4 of Utah
+DanceSport's 45 do, for example. `competitions.events_skipped` records what was dropped and why.
+
+## Setup
+
+1. **Supabase**: create a project. Under *Connect*, copy the **Session pooler** connection string.
+   GitHub runners are IPv4-only and Supabase's direct connection is IPv6-only, so the direct
+   connection string won't work from Actions.
+2. **GitHub**: push this repo, then add the secret `DATABASE_URL` (Settings → Secrets → Actions).
+   Optional repo *variables*: `MIN_YEAR` (default `2026`) and `MAX_DB_MB` (default `450`).
+3. Run the workflow once by hand (Actions → *Scrape NDCA Premier results* → Run workflow).
+   The schema is created automatically. After that it runs daily and only re-scrapes
+   competitions whose results were published or republished since the last run.
+
+The first backfill takes several runs. Each run stops starting new competitions after
+`--max-minutes` (default 330, under GitHub's 6-hour cap), or once the database reaches
+`--max-db-mb`. Each competition is written in one transaction, so an interrupted run never
+leaves partial data.
+
+## Running locally
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m ndca preview --comp 1488          # no DB: prints what would be stored
+export DATABASE_URL='postgresql://...'
+.venv/bin/python -m ndca sync --min-year 2026 --limit 3
+.venv/bin/python -m ndca sync --comp 1488 --force     # re-scrape one competition
+```
+
+## Cost and size
+
+- About 1 request per event that passes the name filter, plus 1 per dancer. Utah DanceSport
+  2026 takes ~585 requests (~1.5 min), Emerald Ball 2026 ~2,000 (~9 min).
+- About 5 MB per large amateur competition, mostly `marks`. Pro-am-heavy competitions store
+  much less, since most of their events are skipped. 2026 has 111 competitions with results.
+- Not covered: ~1,000 older competitions that publish results only through the "program"
+  feed (`Publish_Program_Results`), which has a different format.

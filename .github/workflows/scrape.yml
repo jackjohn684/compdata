@@ -1,0 +1,56 @@
+name: Scrape NDCA Premier results
+
+on:
+  schedule:
+    - cron: "17 9 * * *"   # daily 09:17 UTC (≈2-3am Mountain), off the top of the hour
+  workflow_dispatch:
+    inputs:
+      comps:
+        description: "Space-separated comp_year_ids (cyi) to scrape (blank = all pending)"
+        required: false
+        default: ""
+      force:
+        description: "Re-scrape the given comps even if unchanged"
+        type: boolean
+        default: false
+      min_year:
+        description: "Only competitions from this year onward (blank = repo variable MIN_YEAR, else 2026)"
+        required: false
+        default: ""
+      max_minutes:
+        description: "Stop starting new competitions after this many minutes"
+        required: false
+        default: "330"
+
+concurrency:
+  group: ndca-scrape
+  cancel-in-progress: false   # never run two scrapes against the DB at once
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Sync
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          COMPS: ${{ inputs.comps }}
+          FORCE: ${{ inputs.force }}
+          MIN_YEAR: ${{ inputs.min_year || vars.MIN_YEAR || '2026' }}
+          MAX_DB_MB: ${{ vars.MAX_DB_MB || '450' }}
+          MAX_MINUTES: ${{ inputs.max_minutes || '330' }}
+        run: |
+          args=(sync --max-minutes "$MAX_MINUTES" --max-db-mb "$MAX_DB_MB")
+          [ -n "$COMPS" ] && args+=(--comp $COMPS)
+          [ "$FORCE" = "true" ] && args+=(--force)
+          [ -n "$MIN_YEAR" ] && args+=(--min-year "$MIN_YEAR")
+          python -m ndca "${args[@]}"
