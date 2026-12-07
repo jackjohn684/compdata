@@ -37,16 +37,21 @@ where comp_year_id = 1488 and couple_id = 'C4' and round_name = 'Final';
 
 Ready-to-paste queries using these are in [sql/examples.sql](sql/examples.sql).
 
-| View | One row per | Answers |
+| View or function | One row per | Answers |
 |---|---|---|
-| `couple_event_results` | couple × event | how far they got, final place, `approx_place`, `score` |
+| `couple_event_results` ⚡ | couple × event | how far they got, final place, `approx_place`, `score` |
 | `person_event_results` | dancer × event | the same, per dancer, with partner, competition and date |
-| `person_season_summary` | dancer × year | events, finals, wins, average score, recall rate, partners |
+| `person_season_summary` ⚡ | dancer × year | events, finals, wins, average score, recall rate, partners |
 | `final_marks` / `prelim_marks` | judge's mark | the mark next to the other judges' average for the same couple |
-| `judge_final_agreement` | judge | how closely their final placements match the rest of the panel |
-| `judge_recall_agreement` | judge | how often their recalls match who actually advanced |
-| `judge_person_marks` | judge × dancer | whether a judge marks you better or worse than the rest of the panel |
-| `judge_studio_marks` | judge × studio | the same, grouped by the leader's studio |
+| `judge_final_agreement` ⚡ | judge | how closely their final placements match the rest of the panel |
+| `judge_recall_agreement` ⚡ | judge | how often their recalls match who actually advanced |
+| `judge_studio_marks` ⚡ | judge × studio | whether a judge marks a studio's couples better or worse than the panel |
+| `judge_person_marks(person_id)` | judge | the same for one dancer |
+| `head_to_head(a, b)` | event | every event two dancers both danced, and who finished higher |
+| `search_people(q)` | person | find someone by any name they've used, including their leaderboard name |
+
+⚡ = precomputed (materialized), because Supabase stops public API queries after a few seconds.
+The scraper refreshes them after loading new results (`refresh_analysis()`).
 
 - **`score`** puts every event on one scale: 1.0 = won, 0.0 = last. Couples cut in a prelim
   share the places below everyone who advanced. For example, cut from 23 to 13 means
@@ -61,6 +66,17 @@ Ready-to-paste queries using these are in [sql/examples.sql](sql/examples.sql).
   - Per-judge-per-dancer numbers from only a few marks are mostly noise.
 - The views are dropped and rebuilt on every pipeline run. Save your own views in a separate
   file rather than building them on top of these, or a rebuild will drop them.
+
+### Website ([docs/](docs/))
+
+A static page on GitHub Pages that reads the database directly from the browser using
+Supabase's **publishable** key ([docs/config.js](docs/config.js)), which is public by design.
+[sql/security.sql](sql/security.sql) runs at the end of every pipeline startup and makes everything
+read-only for that key: row-level security with a select-only policy on every table, and no
+insert/update/delete on any table or view. The scraper connects as the tables' owner, so it's
+unaffected. Every page is a fixed query; visitors only pick people, events and filters.
+
+To publish: Settings → Pages → *Deploy from a branch* → `main`, folder `/docs`.
 
 ### Identifying people
 

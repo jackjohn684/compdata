@@ -81,9 +81,10 @@ class NdcaClient:
         """One competitor's profile (gender, studio keywords) and all their events."""
         return self.get("/feed/results/", cyi=cyi, id=competitor_id)["Result"]
 
-    def leaderboard_ndca_numbers(self) -> dict[int, int]:
-        """server_id -> NDCA number for everyone ranked on the Premier leaderboard (any season)."""
-        out: dict[int, int] = {}
+    def leaderboard_people(self) -> dict[int, tuple[int, str]]:
+        """server_id -> (NDCA number, name as listed) for everyone ranked on the Premier
+        leaderboard in any season."""
+        out: dict[int, tuple[int, str]] = {}
         seasons = self.get("/feed/circuit/season/")["Result"]["Seasons"]
         for season in seasons:
             try:
@@ -95,5 +96,6 @@ class NdcaClient:
                 for entry in cat.get("Competitors") or []:
                     for p in entry.get("Participants") or []:
                         if p.get("ID") and p.get("NDCA_Number"):
-                            out[int(p["ID"])] = int(p["NDCA_Number"])
+                            name = " ".join(x.strip() for x in (p.get("First_Name"), p.get("Last_Name")) if x and x.strip())
+                            out[int(p["ID"])] = (int(p["NDCA_Number"]), name or None)
         return out

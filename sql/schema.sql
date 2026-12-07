@@ -40,6 +40,8 @@ create table if not exists people (
     last_seen_on   date
 );
 create index if not exists people_name_key_idx on people (name_key);
+-- Name as listed on the Premier leaderboard (e.g. "Jack S Leonard"), which can differ from entry names.
+alter table people add column if not exists ndca_name text;
 
 create table if not exists person_aliases (
     comp_year_id   integer not null references competitions on delete cascade,
@@ -188,7 +190,8 @@ create or replace view marks_detail as
 select m.comp_year_id, comp.name as competition, comp.start_date,
        e.name as event_name, e.category, r.name as round_name, r.scoring_method,
        d.name as dance, j.full_name as judge, m.couple_id, cp.bib,
-       l.full_name as leader, f.full_name as follower, m.mark
+       l.full_name as leader, f.full_name as follower, m.mark,
+       m.event_id, m.round_id
 from marks m
 join competitions comp on comp.comp_year_id = m.comp_year_id
 join events e on e.comp_year_id = m.comp_year_id and e.event_id = m.event_id

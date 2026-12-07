@@ -1,4 +1,5 @@
--- Analysis views over the results tables. Idempotent; loaded after schema.sql on every run.
+-- Analysis views and functions over the results tables. Loaded after schema.sql on every run;
+-- sql/security.sql runs after this to make everything read-only for the public website.
 -- Example queries using them are in sql/examples.sql.
 --
 -- Conventions
@@ -7,15 +8,35 @@
 --   * "deviation": a judge's mark minus the average of the OTHER judges' marks for the same
 --     couple in the same dance. In finals, negative = the judge placed the couple better
 --     than the rest of the panel did. In prelims, positive = the judge recalled them more.
---   * security_invoker: the views use the querying user's permissions (Supabase best practice).
+--   * Materialized views are precomputed (Supabase stops public API queries after ~3s);
+--     the scraper calls refresh_analysis() after loading new results.
+--   * security_invoker: plain views use the querying user's permissions (Supabase best practice).
 
-drop view if exists judge_person_marks, judge_studio_marks, judge_recall_agreement,
-    judge_final_agreement, prelim_marks, final_marks, person_season_summary,
-    person_event_results, couple_event_results cascade;
+-- Drop everything this file creates (views or materialized views, whichever they are now).
+do $$
+declare r record;
+begin
+    for r in
+        select c.relname, c.relkind
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'public'
+          and c.relname in ('couple_event_results', 'person_event_results', 'person_season_summary',
+                            'final_marks', 'prelim_marks', 'judge_final_agreement',
+                            'judge_recall_agreement', 'judge_person_marks', 'judge_studio_marks')
+    loop
+        if r.relkind = 'm' then
+            execute format('drop materialized view if exists public.%I cascade', r.relname);
+        elsif r.relkind = 'v' then
+            execute format('drop view if exists public.%I cascade', r.relname);
+        end if;
+    end loop;
+end $$;
+drop function if exists judge_person_marks(bigint), head_to_head(bigint, bigint),
+    search_people(text, integer), refresh_analysis();
 
 
--- One row per couple per event: how far they got and where they finished.
-create view couple_event_results with (security_invoker = true) as
+-- One row per couple per event: how far they got and where they finished.  [precomputed]
+create materialized view couple_event_results as
 with round_sizes as (
     select r.comp_year_id, r.event_id, r.round_id, r.round_order, r.scoring_method,
            count(p.couple_id) as n_couples
@@ -41,29 +62,31 @@ with round_sizes as (
     from placements p
     join rounds r on r.comp_year_id = p.comp_year_id and r.event_id = p.event_id and r.round_id = p.round_id
     group by p.comp_year_id, p.event_id, p.couple_id
+), placed as (
+    select cr.*, rr.field_size, rr.rounds_in_event, r.name as furthest_round,
+           (cr.furthest_round_order = rr.last_round_order) as made_final,
+           p.place,
+           -- Couples cut in a prelim share the places below everyone who advanced (midpoint).
+           case when cr.furthest_round_order = rr.last_round_order then p.place::numeric
+                else coalesce(rr.next_round_couples, 0) + (rr.n_couples - coalesce(rr.next_round_couples, 0) + 1) / 2.0
+           end as approx_place_exact
+    from couple_rounds cr
+    join rounds_ranked rr
+      on rr.comp_year_id = cr.comp_year_id and rr.event_id = cr.event_id and rr.round_order = cr.furthest_round_order
+    join rounds r
+      on r.comp_year_id = rr.comp_year_id and r.event_id = rr.event_id and r.round_id = rr.round_id
+    left join placements p
+      on p.comp_year_id = cr.comp_year_id and p.event_id = cr.event_id
+     and p.round_id = rr.round_id and p.couple_id = cr.couple_id
 )
-select cr.comp_year_id, cr.event_id, cr.couple_id,
-       rr.field_size, rr.rounds_in_event, cr.rounds_danced, cr.prelim_rounds, cr.recalls,
-       r.name                                                           as furthest_round,
-       (cr.furthest_round_order = rr.last_round_order)                  as made_final,
-       case when cr.furthest_round_order = rr.last_round_order then p.place end as final_place,
-       -- Couples cut in a prelim share the places below everyone who advanced (midpoint).
-       round(case when cr.furthest_round_order = rr.last_round_order then p.place::numeric
-            else coalesce(rr.next_round_couples, 0) + (rr.n_couples - coalesce(rr.next_round_couples, 0) + 1) / 2.0
-       end, 1)                                                          as approx_place,
-       case when rr.field_size > 1 then round(1 - (
-            case when cr.furthest_round_order = rr.last_round_order then p.place::numeric
-                 else coalesce(rr.next_round_couples, 0) + (rr.n_couples - coalesce(rr.next_round_couples, 0) + 1) / 2.0
-            end - 1) / (rr.field_size - 1), 3)
-       end                                                              as score
-from couple_rounds cr
-join rounds_ranked rr
-  on rr.comp_year_id = cr.comp_year_id and rr.event_id = cr.event_id and rr.round_order = cr.furthest_round_order
-join rounds r
-  on r.comp_year_id = rr.comp_year_id and r.event_id = rr.event_id and r.round_id = rr.round_id
-left join placements p
-  on p.comp_year_id = cr.comp_year_id and p.event_id = cr.event_id
- and p.round_id = rr.round_id and p.couple_id = cr.couple_id;
+select comp_year_id, event_id, couple_id, field_size, rounds_in_event, rounds_danced,
+       prelim_rounds, recalls, furthest_round, made_final,
+       case when made_final then place end                              as final_place,
+       round(approx_place_exact, 1)                                     as approx_place,
+       case when field_size > 1 then round(1 - (approx_place_exact - 1) / (field_size - 1), 3) end as score
+from placed;
+create unique index on couple_event_results (comp_year_id, event_id, couple_id);
+create index on couple_event_results (comp_year_id, couple_id);
 
 
 -- The same, once per dancer (leaders and followers both get a row), with names and dates.
@@ -83,8 +106,8 @@ join competitions comp on comp.comp_year_id = cer.comp_year_id
 join events e on e.comp_year_id = cer.comp_year_id and e.event_id = cer.event_id;
 
 
--- One row per dancer per year.
-create view person_season_summary with (security_invoker = true) as
+-- One row per dancer per year.  [precomputed]
+create materialized view person_season_summary as
 select person_id, full_name, server_id, year,
        count(distinct comp_year_id)                                 as competitions,
        count(*)                                                     as events,
@@ -96,6 +119,8 @@ select person_id, full_name, server_id, year,
        count(distinct partner_id)                                   as partners
 from person_event_results
 group by person_id, full_name, server_id, year;
+create unique index on person_season_summary (person_id, year);
+create index on person_season_summary (year, avg_score desc);
 
 
 -- Every final mark with the rest of the panel's view of the same couple in the same dance.
@@ -132,8 +157,8 @@ left join placements p
 window couple_w as (partition by m.comp_year_id, m.event_id, m.round_id, m.dance_id, m.couple_id);
 
 
--- How closely each judge's final placements match the rest of the panel.
-create view judge_final_agreement with (security_invoker = true) as
+-- How closely each judge's final placements match the rest of the panel.  [precomputed]
+create materialized view judge_final_agreement as
 select j.judge_id, j.full_name as judge,
        count(distinct fm.comp_year_id)                              as competitions,
        count(distinct (fm.comp_year_id, fm.event_id, fm.round_id))  as finals,
@@ -147,10 +172,11 @@ from final_marks fm
 join judges j on j.judge_id = fm.judge_id
 where fm.n_judges > 1
 group by j.judge_id, j.full_name;
+create unique index on judge_final_agreement (judge_id);
 
 
--- How often each judge's recall marks agree with who actually got recalled.
-create view judge_recall_agreement with (security_invoker = true) as
+-- How often each judge's recall marks agree with who actually got recalled.  [precomputed]
+create materialized view judge_recall_agreement as
 select j.judge_id, j.full_name as judge,
        count(distinct pm.comp_year_id)                              as competitions,
        count(*)                                                     as marks,
@@ -163,42 +189,12 @@ from prelim_marks pm
 join judges j on j.judge_id = pm.judge_id
 where pm.recalled is not null and pm.n_judges > 1
 group by j.judge_id, j.full_name;
+create unique index on judge_recall_agreement (judge_id);
 
 
--- How each judge marks each dancer compared with the rest of the panel.
-create view judge_person_marks with (security_invoker = true) as
-with per_mark as (
-    select v.person_id, fm.judge_id, 'final' as kind,
-           (fm.mark - fm.others_avg) as deviation, fm.comp_year_id
-    from final_marks fm
-    join couples c on c.comp_year_id = fm.comp_year_id and c.couple_id = fm.couple_id
-    cross join lateral (values (c.leader_id), (c.follower_id)) v(person_id)
-    where fm.n_judges > 1 and v.person_id is not null
-    union all
-    select v.person_id, pm.judge_id, 'prelim',
-           (pm.mark - pm.others_recall_rate), pm.comp_year_id
-    from prelim_marks pm
-    join couples c on c.comp_year_id = pm.comp_year_id and c.couple_id = pm.couple_id
-    cross join lateral (values (c.leader_id), (c.follower_id)) v(person_id)
-    where pm.n_judges > 1 and v.person_id is not null
-)
-select pm.person_id, p.full_name, pm.judge_id, j.full_name as judge,
-       count(distinct pm.comp_year_id)                              as competitions,
-       count(*) filter (where kind = 'final')                       as final_marks,
-       -- negative = this judge places you better than the other judges do
-       round(avg(deviation) filter (where kind = 'final'), 2)       as final_deviation,
-       count(*) filter (where kind = 'prelim')                      as prelim_marks,
-       -- positive = this judge recalls you more often than the other judges do
-       round(avg(deviation) filter (where kind = 'prelim'), 3)      as recall_deviation
-from per_mark pm
-join people p on p.person_id = pm.person_id
-join judges j on j.judge_id = pm.judge_id
-group by pm.person_id, p.full_name, pm.judge_id, j.full_name;
-
-
--- How each judge marks couples from each studio compared with the rest of the panel.
+-- How each judge marks couples from each studio compared with the rest of the panel.  [precomputed]
 -- Studio = the leader's studio as entered at that competition (free text, so spellings vary).
-create view judge_studio_marks with (security_invoker = true) as
+create materialized view judge_studio_marks as
 with per_mark as (
     select fm.judge_id, fm.comp_year_id, 'final' as kind, (fm.mark - fm.others_avg) as deviation,
            fm.couple_id
@@ -223,3 +219,99 @@ join lateral (
 ) s on s.studio is not null
 join judges j on j.judge_id = pm.judge_id
 group by pm.judge_id, j.full_name, s.studio;
+create unique index on judge_studio_marks (judge_id, studio);
+
+
+-- How each judge marks one dancer compared with the rest of the panel.
+-- Only reads that dancer's own rounds, so it stays fast however much data there is.
+--   select * from judge_person_marks(248);   (or via the API: rpc('judge_person_marks', {p_person_id: 248}))
+create function judge_person_marks(p_person_id bigint)
+returns table (judge_id integer, judge text, competitions bigint,
+               final_marks bigint, final_deviation numeric,
+               prelim_marks bigint, recall_deviation numeric)
+language sql stable security invoker as $$
+    with my_rounds as (
+        select distinct p.comp_year_id, p.event_id, p.round_id, p.couple_id
+        from couples c
+        join placements p on p.comp_year_id = c.comp_year_id and p.couple_id = c.couple_id
+        where p_person_id in (c.leader_id, c.follower_id)
+    ), scored as (
+        select mk.comp_year_id, mk.judge_id, mk.mark, r.scoring_method,
+               count(*) over w                                                   as n_judges,
+               (sum(mk.mark) over w - mk.mark)::numeric / nullif(count(*) over w - 1, 0) as others_avg
+        from my_rounds mr
+        join marks mk on mk.comp_year_id = mr.comp_year_id and mk.event_id = mr.event_id
+                     and mk.round_id = mr.round_id and mk.couple_id = mr.couple_id
+        join rounds r on r.comp_year_id = mk.comp_year_id and r.event_id = mk.event_id and r.round_id = mk.round_id
+        window w as (partition by mk.comp_year_id, mk.event_id, mk.round_id, mk.dance_id, mk.couple_id)
+    )
+    select j.judge_id, j.full_name, count(distinct s.comp_year_id),
+           count(*) filter (where s.scoring_method = 'Skated'),
+           round(avg(s.mark - s.others_avg) filter (where s.scoring_method = 'Skated'), 2),
+           count(*) filter (where s.scoring_method = 'Prelims'),
+           round(avg(s.mark - s.others_avg) filter (where s.scoring_method = 'Prelims'), 3)
+    from scored s
+    join judges j on j.judge_id = s.judge_id
+    where s.n_judges > 1
+    group by j.judge_id, j.full_name
+$$;
+
+
+-- Every event two dancers both danced in, and who finished higher.
+create function head_to_head(p_a bigint, p_b bigint)
+returns table (comp_year_id integer, competition text, start_date date, event_id integer,
+               event_name text, a_partner text, a_place numeric, a_round text,
+               b_partner text, b_place numeric, b_round text, higher text)
+language sql stable security invoker as $$
+    select a.comp_year_id, a.competition, a.start_date, a.event_id, a.event_name,
+           a.partner_name, a.approx_place, a.furthest_round,
+           b.partner_name, b.approx_place, b.furthest_round,
+           case when a.couple_id = b.couple_id then 'partners'
+                when a.approx_place < b.approx_place then 'a'
+                when b.approx_place < a.approx_place then 'b' else 'tie' end
+    from person_event_results a
+    join person_event_results b on b.comp_year_id = a.comp_year_id and b.event_id = a.event_id
+    where a.person_id = p_a and b.person_id = p_b
+    order by a.start_date, a.event_name
+$$;
+
+
+-- Find people by any name they've competed under, or their leaderboard name
+-- (e.g. "Jack Leonard" finds John Leonard, listed on the leaderboard as "Jack S Leonard").
+create function search_people(q text, max_results integer default 20)
+returns table (person_id bigint, full_name text, server_id bigint, studio text,
+               last_seen_on date, other_names text, competitions bigint)
+-- other_names: other names entered at competitions, plus the leaderboard name if different
+language sql stable security invoker as $$
+    with pattern as (
+        select '%' || regexp_replace(trim(q), '\s+', '%', 'g') || '%' as pat
+    ), hits as (
+        select p.person_id from people p, pattern
+        where p.full_name ilike pattern.pat or p.ndca_name ilike pattern.pat
+        union
+        select pa.person_id from person_aliases pa, pattern
+        where concat_ws(' ', pa.first_name, pa.last_name) ilike pattern.pat
+    )
+    select p.person_id, p.full_name, p.server_id, p.studio, p.last_seen_on,
+           (select string_agg(distinct n, ', ')
+              from (select concat_ws(' ', pa.first_name, pa.last_name) as n
+                      from person_aliases pa where pa.person_id = p.person_id
+                    union all select p.ndca_name) names
+             where n is not null and n <> p.full_name),
+           (select count(distinct pa.comp_year_id) from person_aliases pa where pa.person_id = p.person_id)
+    from hits h join people p on p.person_id = h.person_id
+    where length(trim(q)) >= 2
+    order by p.last_seen_on desc nulls last, p.full_name
+    limit least(greatest(max_results, 1), 50)
+$$;
+
+
+-- Recompute the precomputed views. Called by the scraper after loading new results.
+create function refresh_analysis() returns void language plpgsql as $$
+begin
+    refresh materialized view couple_event_results;      -- first: person_season_summary reads it
+    refresh materialized view person_season_summary;
+    refresh materialized view judge_final_agreement;
+    refresh materialized view judge_recall_agreement;
+    refresh materialized view judge_studio_marks;
+end $$;

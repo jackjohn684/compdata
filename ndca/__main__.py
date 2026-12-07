@@ -92,8 +92,16 @@ def cmd_sync(args) -> int:
             log.exception("cyi=%s failed", cyi)
             db.record_error(conn, cyi, repr(e))
 
+    if done:
+        try:
+            t0 = time.monotonic()
+            db.refresh_analysis(conn)
+            log.info("analysis views refreshed (%.0fs)", time.monotonic() - t0)
+        except Exception:
+            log.exception("refreshing analysis views failed (results are stored; next run retries)")
+
     try:
-        n = db.update_ndca_numbers(conn, client.leaderboard_ndca_numbers())
+        n = db.update_ndca_numbers(conn, client.leaderboard_people())
         log.info("NDCA numbers updated for %d people", n)
     except Exception:
         log.exception("NDCA number update failed (results are unaffected)")

@@ -12,7 +12,8 @@ from .parse import ParsedCompetition, name_key
 
 SQL_DIR = Path(__file__).resolve().parent.parent / "sql"
 SCHEMA_PATH = SQL_DIR / "schema.sql"
-ANALYSIS_PATH = SQL_DIR / "analysis.sql"   # views only; rebuilt every run
+ANALYSIS_PATH = SQL_DIR / "analysis.sql"   # views/functions; rebuilt every run
+SECURITY_PATH = SQL_DIR / "security.sql"   # read-only public API access; must run last
 
 COMPETITION_COLS = ("comp_year_id", "competition_id", "name", "year", "start_date", "end_date",
                     "city", "state", "organizers", "website", "results_published_at")
@@ -32,6 +33,7 @@ def init_schema(conn: psycopg.Connection) -> None:
     with conn.transaction():
         conn.execute(SCHEMA_PATH.read_text())
         conn.execute(ANALYSIS_PATH.read_text())
+        conn.execute(SECURITY_PATH.read_text())
 
 
 def upsert_competitions(conn: psycopg.Connection, rows: list[dict]) -> None:
@@ -266,19 +268,27 @@ def record_error(conn: psycopg.Connection, cyi: int, message: str) -> None:
     )
 
 
-def update_ndca_numbers(conn: psycopg.Connection, numbers: dict[int, int]) -> int:
-    """numbers: server_id -> NDCA number (from the Premier leaderboard)."""
-    if not numbers:
+def update_ndca_numbers(conn: psycopg.Connection, people: dict[int, tuple[int, str | None]]) -> int:
+    """people: server_id -> (NDCA number, leaderboard name), from the Premier leaderboard."""
+    if not people:
         return 0
+    ids = list(people)
     with conn.transaction(), conn.cursor() as cur:
         cur.execute(
-            """update people p set ndca_number = v.ndca
-               from unnest(%s::bigint[], %s::int[]) as v(server_id, ndca)
-               where p.server_id = v.server_id and p.ndca_number is distinct from v.ndca""",
-            (list(numbers), list(numbers.values())),
+            """update people p set ndca_number = v.ndca, ndca_name = v.name
+               from unnest(%s::bigint[], %s::int[], %s::text[]) as v(server_id, ndca, name)
+               where p.server_id = v.server_id
+                 and (p.ndca_number is distinct from v.ndca or p.ndca_name is distinct from v.name)""",
+            (ids, [people[i][0] for i in ids], [people[i][1] for i in ids]),
         )
         return cur.rowcount
 
 
 def database_size_mb(conn: psycopg.Connection) -> float:
     return conn.execute("select pg_database_size(current_database()) / 1048576.0").fetchone()[0]
+
+
+def refresh_analysis(conn: psycopg.Connection) -> None:
+    """Recompute the precomputed (materialized) analysis views."""
+    with conn.transaction():
+        conn.execute("select refresh_analysis()")

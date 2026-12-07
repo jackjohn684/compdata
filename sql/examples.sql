@@ -2,9 +2,8 @@
 -- The views they use are defined in sql/analysis.sql.
 --
 -- Most examples look at one dancer, by Server_ID (the global id; 21577 = John/Jack Leonard).
--- Find anyone's with:
-select person_id, server_id, full_name, studio, last_seen_on
-from people where full_name ilike '%leonard%' order by last_seen_on desc;
+-- Find anyone by any name they've used (competition entries or leaderboard):
+select * from search_people('jack leonard');
 
 
 -- 1. A dancer's results, event by event -----------------------------------------------
@@ -37,9 +36,8 @@ limit 25;
 --    final_deviation:  - = this judge places you better than the rest of the panel.
 --    Treat anything under ~20 marks as noise.
 select judge, competitions, prelim_marks, recall_deviation, final_marks, final_deviation
-from judge_person_marks
-where person_id = (select person_id from people where server_id = 21577)
-  and prelim_marks + final_marks >= 10
+from judge_person_marks((select person_id from people where server_id = 21577))
+where prelim_marks + final_marks >= 10
 order by recall_deviation desc nulls last;
 
 
@@ -79,14 +77,10 @@ limit 30;
 
 
 -- 8. Head to head: every event two dancers were both in, and who finished higher --------
---    Returns nothing if they never danced in the same event.
-with a as (select * from person_event_results where server_id = 21577),
-     b as (select * from person_event_results where full_name = 'Samuel Lamph')
-select a.start_date, a.competition, a.event_name,
-       a.approx_place as a_place, b.approx_place as b_place,
-       case when a.approx_place < b.approx_place then 'A' when b.approx_place < a.approx_place then 'B' else 'tie' end as higher
-from a join b on a.comp_year_id = b.comp_year_id and a.event_id = b.event_id
-order by a.start_date;
+--    higher: 'a', 'b', 'tie', or 'partners' (they danced together). Empty if they never met.
+select start_date, competition, event_name, a_partner, a_place, b_partner, b_place, higher
+from head_to_head((select person_id from people where server_id = 21577),
+                  (select person_id from search_people('samuel lamph') limit 1));
 
 
 -- 9. Your partners: how you do with each -------------------------------------------------
