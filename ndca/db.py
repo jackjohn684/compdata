@@ -300,7 +300,16 @@ def load_rating_inputs(conn: psycopg.Connection) -> list:
     from .ratings import Result
     rows = conn.execute("""
         select comp.year, comp.comp_year_id, e.event_id, e.name, e.category, comp.start_date,
-               c.leader_id, c.follower_id, l.full_name, f.full_name, cer.approx_place, cer.final_place
+               c.leader_id, c.follower_id, l.full_name, f.full_name, cer.approx_place, cer.final_place,
+               comp.name,
+               -- recall marks in the last round danced, for couples cut before the final
+               case when cer.final_place is null then (
+                   select p.total_marks from placements p
+                   join rounds r on r.comp_year_id = p.comp_year_id and r.event_id = p.event_id
+                                and r.round_id = p.round_id
+                   where p.comp_year_id = cer.comp_year_id and p.event_id = cer.event_id
+                     and p.couple_id = cer.couple_id
+                   order by r.round_order desc limit 1) end
         from couple_event_results cer
         join couples c on c.comp_year_id = cer.comp_year_id and c.couple_id = cer.couple_id
         join people l on l.person_id = c.leader_id
@@ -311,8 +320,8 @@ def load_rating_inputs(conn: psycopg.Connection) -> list:
           and e.classification is distinct from 'Single'
     """).fetchall()
     return [Result(year, cyi, eid, name, cat, start, (lid, fid), (name_key(ln), name_key(fn)),
-                   float(place), final)
-            for year, cyi, eid, name, cat, start, lid, fid, ln, fn, place, final in rows]
+                   float(place), final, comp_name, marks)
+            for year, cyi, eid, name, cat, start, lid, fid, ln, fn, place, final, comp_name, marks in rows]
 
 
 def replace_couple_ratings(conn: psycopg.Connection, divisions: list) -> int:

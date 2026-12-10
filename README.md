@@ -75,14 +75,19 @@ The website's leaderboard ranks **couples** within a division: amateur or profes
 All ages). The scraper rebuilds the `couple_ratings` table at the end of every run.
 
 - Every event becomes head-to-heads: a couple beat everyone who finished below them and lost
-  to everyone above. Couples cut in the same round aren't compared with each other.
+  to everyone above. Couples cut in the same round are ordered by recall marks, at half weight.
+- Two couples get one result per competition. If they met in several events (pre-champ and
+  championship), a placement or round reached outranks a recall-mark difference; a split counts
+  as a split.
+- Head-to-heads between finalists of championship-level events at the U.S. National Amateur
+  Championships count 3×.
 - The rating is a Bradley-Terry fit of a whole season's head-to-heads, on the Elo scale: 1500
   is average, +200 means finishing ahead about 76% of the time. Beating strong couples counts
   more than winning a small field, and results connect across competitions.
 - Each head-to-head counts 1/sqrt(n−1) of a game in an n-couple event, and every couple gets 2
   virtual wins and 2 virtual losses against a 1500 couple, so a single result can't put a
   couple at the top.
-- Style and age group are parsed from event names ([ndca/divisions.py](ndca/divisions.py)).
+- Style, age group and level are parsed from event names ([ndca/divisions.py](ndca/divisions.py)).
   Events without an age marker count as Adult. "Open" events (amateur and professional couples)
   count in both leaderboards.
 - A couple is the same across competitions when both people match **or** both names match

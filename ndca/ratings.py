@@ -2,7 +2,13 @@
 
 Every event is turned into head-to-head results: a couple "beat" every couple that finished
 below it (final placement, or got further before being cut) and "lost to" everyone above it.
-Couples cut in the same round weren't ranked against each other, so those pairs are skipped.
+Couples cut in the same round are ordered by their recall marks in that round, which counts
+for less (RECALL_WEIGHT) because it's a weaker signal than placing or advancing.
+
+Two couples get ONE result per competition (per division). When they met more than once, e.g.
+in pre-champ and championship, a placement or round reached decides it over a recall-mark
+difference; if both events gave a clear result and they split, it counts as a split. So a couple
+who beats the pre-champ winner in the championship simply beat them at that competition.
 
 From all of a season's head-to-head results within one division (amateur or professional,
 style, age group), we fit a
@@ -18,6 +24,9 @@ few results near 1500 instead of at extreme values.
 Weighting: an event with n couples produces n-1 head-to-heads for each couple. Counting each
 as a full game would make one big event outweigh several small ones and make single results
 look far more certain than they are, so each head-to-head counts 1/sqrt(n-1) of a game.
+Head-to-heads between two finalists of a championship-level event at the U.S. National Amateur
+Championships count NATIONALS_FINAL_WEIGHT times as much: a national title means more than a
+win elsewhere, but one result at nationals can still be outweighed by a season of others.
 
 The same couple is recognised across competitions when both people match, OR both names match
 exactly (ndcapremier sometimes gives a dancer a new Server_ID, which splits them in `people`).
@@ -26,15 +35,19 @@ exactly (ndcapremier sometimes gives a dancer a new Server_ID, which splits them
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from .divisions import age_group, style
+from .divisions import age_group, level, style
 
 ALL_AGES = "All ages"
 PRIOR_GAMES = 2.0          # virtual wins AND virtual losses against a 1500-rated couple
 MAX_ITERATIONS = 1000
 TOLERANCE = 1e-7
+RECALL_WEIGHT = 0.5        # cut in the same round, ordered by recall marks
+NATIONALS_FINAL_WEIGHT = 3.0
+NATIONALS = re.compile(r"\bU\.?\s*S\.?\s+National\s+Amateur", re.IGNORECASE)
 
 Couple = tuple[int, int]   # (leader person_id, follower person_id)
 STATUSES = {"amateur": ("amateur",), "professional": ("professional",),
@@ -54,6 +67,8 @@ class Result:
     names: tuple[str, str]     # normalized (leader, follower) names
     approx_place: float        # lower is better; equal for couples cut in the same round
     final_place: int | None
+    competition: str = ""
+    recall_marks: int | None = None   # total recall marks in the last round they danced (if cut)
 
 
 @dataclass
@@ -67,13 +82,25 @@ class CoupleStats:
     rating: float = 1500.0
 
 
-def _pairs(results: list[Result]):
-    """Yield (winner, loser) for every ordered pair within one event."""
-    ordered = sorted(results, key=lambda r: r.approx_place)
+def _outcomes(results: list[Result]):
+    """Yield (winner, loser, kind, weight) for every decided pair within one event.
+    kind is 'place' (better placement or got further) or 'recall' (cut in the same round,
+    more recall marks)."""
+    first = results[0]
+    base = 1 / math.sqrt(len(results) - 1)
+    boost_final = (NATIONALS.search(first.competition or "") is not None
+                   and level(first.event_name) == "Championship")
+    ordered = sorted(results, key=lambda r: (r.approx_place, -(r.recall_marks or 0)))
     for i, a in enumerate(ordered):
         for b in ordered[i + 1:]:
-            if b.approx_place > a.approx_place and a.couple != b.couple:
-                yield a.couple, b.couple
+            if a.couple == b.couple:
+                continue
+            if b.approx_place > a.approx_place:
+                both_final = a.final_place is not None and b.final_place is not None
+                yield a.couple, b.couple, "place", base * (NATIONALS_FINAL_WEIGHT if boost_final and both_final else 1)
+            elif (a.final_place is None and a.recall_marks is not None and b.recall_marks is not None
+                  and a.recall_marks > b.recall_marks):
+                yield a.couple, b.couple, "recall", base * RECALL_WEIGHT
 
 
 def fit(wins: dict[tuple[Couple, Couple], float], couples: set[Couple]) -> dict[Couple, float]:
@@ -162,9 +189,9 @@ def compute(results: list[Result]) -> list[Division]:
     out = []
     for (year, status, st, age), events in sorted(divisions.items()):
         div = Division(year, status, st, age)
-        wins: dict[tuple[Couple, Couple], float] = defaultdict(float)
+        # (competition, couple pair) -> every outcome between them there
+        met: dict[tuple[int, Couple, Couple], list[tuple[Couple, str, float]]] = defaultdict(list)
         for rs in events:
-            weight = 1 / math.sqrt(len(rs) - 1)
             for r in rs:
                 s = div.stats.setdefault(canon[r.couple], CoupleStats())
                 s.events += 1
@@ -172,13 +199,24 @@ def compute(results: list[Result]) -> list[Division]:
                 s.wins += r.final_place == 1
                 if s.last_date is None or (r.start_date and r.start_date > s.last_date):
                     s.last_date = r.start_date
-            for w, l in _pairs(rs):
+            for w, l, kind, weight in _outcomes(rs):
                 w, l = canon[w], canon[l]
-                if w == l:
-                    continue
-                wins[(w, l)] += weight
-                div.stats[w].beat += 1
-                div.stats[l].lost_to += 1
+                if w != l:
+                    met[(rs[0].comp_year_id, min(w, l), max(w, l))].append((w, kind, weight))
+
+        wins: dict[tuple[Couple, Couple], float] = defaultdict(float)
+        for (_, a, b), outcomes in met.items():
+            decisive = [o for o in outcomes if o[1] == "place"] or outcomes
+            weight = max(o[2] for o in decisive)
+            a_won = sum(1 for o in decisive if o[0] == a)
+            b_won = len(decisive) - a_won
+            wins[(a, b)] += weight * a_won / len(decisive)
+            wins[(b, a)] += weight * b_won / len(decisive)
+            if a_won != b_won:
+                winner, loser = (a, b) if a_won > b_won else (b, a)
+                div.stats[winner].beat += 1
+                div.stats[loser].lost_to += 1
+        wins = {k: v for k, v in wins.items() if v > 0}
         for c, rating in fit(wins, set(div.stats)).items():
             div.stats[c].rating = rating
         out.append(div)

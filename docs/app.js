@@ -601,7 +601,7 @@
     const statusSel = select([["amateur", "Amateur"], ["professional", "Professional"]], status);
     const styleSel = select(STYLES.map((x) => [x, x]), style);
     const ageSel = select(AGE_GROUPS.map((x) => [x, x]), age);
-    const minSel = select([1, 2, 3, 5].map((n) => [n, `${n}+ events`]), 2);
+    const minSel = select([1, 2, 3, 5].map((n) => [n, `${n}+ events`]), 1);
     for (const el of [yearSel, statusSel, styleSel, ageSel]) {
       el.addEventListener("change", () => go("leaderboard", yearSel.value, statusSel.value, styleSel.value, ageSel.value));
     }
@@ -616,7 +616,8 @@
     const out = h("div", {});
     root.append(out, h("details", { class: "small muted" },
       h("summary", {}, "How the rating works"),
-      h("p", {}, "Each multi-dance event becomes a set of head-to-heads: a couple beat everyone who finished below them (final placement, or got further before being cut) and lost to everyone above. Couples cut in the same round weren't ranked against each other, so those pairs don't count. Single-dance events aren't included."),
+      h("p", {}, "Each multi-dance event becomes a set of head-to-heads: a couple beat everyone who finished below them (final placement, or got further before being cut) and lost to everyone above. Couples cut in the same round are ordered by their recall marks, which counts for half as much. Single-dance events aren't included."),
+      h("p", {}, "Two couples get one result per competition. If they met in more than one event (say pre-champ and championship), a placement or round reached decides it over a recall-mark difference, and a split counts as a split. Results between finalists of championship events at the U.S. National Amateur Championships count three times as much."),
       h("p", {}, "The rating is the one that best explains every head-to-head in the season (a Bradley-Terry model), so results connect across competitions: if A beats B in one city and B beats C in another, A is rated above C. Couples with few results stay closer to 1500 until there's more evidence."),
       h("p", {}, "Age group and style come from event names, which vary between organizers, so a few events may be grouped imperfectly. A couple is matched across competitions by the same two people or the same two names.")));
     if (!year) { out.append(empty("No seasons loaded yet.")); return; }
@@ -634,7 +635,7 @@
           { label: "Events", key: "events", num: true },
           { label: "Finals", key: "finals", num: true },
           { label: "Wins", key: "wins", num: true },
-          { label: "Head-to-head", num: true, title: "Couples finished ahead of – couples finished behind", render: (r) => `${r.beat}–${r.lost_to}` },
+          { label: "Head-to-head", num: true, title: "Couples they finished ahead of – couples who finished ahead of them (one result per competition)", render: (r) => `${r.beat}–${r.lost_to}` },
           { label: "Last competed", nowrap: true, render: (r) => fmtDate(r.last_competed) },
         ], rows) : empty("No couples in this division yet. Try another age group, or a lower minimum."));
       } catch (e) { out.replaceChildren(errorBox(e)); }

@@ -95,3 +95,20 @@ def age_group(name: str) -> str:
             if best is None or m.start() > best[0]:
                 best = (m.start(), group)
     return best[1] if best else "Adult"
+
+
+LEVELS = ("Championship", "Rising Star", "Pre-Championship", "Novice", "Syllabus")
+
+
+def level(name: str) -> str:
+    """Restricted levels first: "Closed Bronze ... Championship" is a syllabus event."""
+    n = name or ""
+    if re.search(r"pre-?\s*champ", n, _I):
+        return "Pre-Championship"
+    if re.search(r"novice", n, _I):
+        return "Novice"
+    if re.search(r"rising\s*star", n, _I):
+        return "Rising Star"
+    if re.search(r"bronze|silver|gold|newcomer|syllabus|beginner|\bclosed\b|\bcl\.", n, _I):
+        return "Syllabus"
+    return "Championship"
