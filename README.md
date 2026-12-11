@@ -84,9 +84,10 @@ All ages). The scraper rebuilds the `couple_ratings` table at the end of every r
 - The rating is a Bradley-Terry fit of a whole season's head-to-heads, on the Elo scale: 1500
   is average, +200 means finishing ahead about 76% of the time. Beating strong couples counts
   more than winning a small field, and results connect across competitions.
-- Each head-to-head counts 1/sqrt(n−1) of a game in an n-couple event, and every couple gets 2
-  virtual wins and 2 virtual losses against a 1500 couple, so a single result can't put a
-  couple at the top.
+- Each head-to-head counts (n−1)^−0.35 of a game in an n-couple event (so a big event counts
+  more in total, but less than its number of head-to-heads), and every couple gets 0.25 virtual
+  wins and losses against a 1500 couple so ratings stay defined. Both settings were chosen with
+  the accuracy check below.
 - Two leaderboards per division: **Championship** lists couples who danced a championship-level
   event in that age group; **Pre-Champ & Novice** lists couples who danced only pre-champ, novice
   or rising star there. Each couple is on one board. All of a couple's results count toward the rating either way, and Youth and
@@ -110,7 +111,7 @@ pairs, championship-level events, and championship finals. It only reads the dat
 
 Run it from GitHub: **Actions → Check rating accuracy → Run workflow**, optionally listing
 variants to compare against the current settings, e.g. `prior=1 nationals=5,recall=0.25`
-(settings: `prior`, `recall`, `nationals`, `size`). The table is on the run's summary page.
+(settings: `prior`, `recall`, `nationals`, `size`, `final`, `margin`). The table is on the run's summary page.
 Locally: `python -m ndca evaluate --set prior=1 --set nationals=5` with `DATABASE_URL` set.
 
 ### Website ([docs/](docs/))

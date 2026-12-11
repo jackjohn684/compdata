@@ -11,6 +11,7 @@ lower is better), so a setting can be judged by a number instead of by eye.
   python -m ndca evaluate --year 2026 --status amateur
 
 Settings: prior (PRIOR_GAMES), recall (RECALL_WEIGHT), nationals (NATIONALS_FINAL_WEIGHT),
+final (FINAL_WEIGHT), margin (RECALL_MARGIN: 1 = on),
 size (SIZE_EXPONENT). Each --set is one variant, compared against the current settings.
 
 Only pairs where both couples have results elsewhere in the division are scored (a couple
@@ -32,7 +33,8 @@ from .divisions import age_group, level
 from .ratings import ALL_AGES, canonical_couples, division_events, fit, meetings, pair_wins, resolve
 
 SETTINGS = {"prior": "PRIOR_GAMES", "recall": "RECALL_WEIGHT",
-            "nationals": "NATIONALS_FINAL_WEIGHT", "size": "SIZE_EXPONENT"}
+            "nationals": "NATIONALS_FINAL_WEIGHT", "size": "SIZE_EXPONENT",
+            "final": "FINAL_WEIGHT", "margin": "RECALL_MARGIN"}
 TOLERANCE = 1e-5   # looser than the leaderboard's: ratings agree to ~0.001 points
 GROUPS = ("All pairs", "Championship events", "Championship finals")
 

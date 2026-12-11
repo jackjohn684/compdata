@@ -207,7 +207,7 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("evaluate", help="check how well the ratings predict unseen competitions")
     p.add_argument("--set", action="append", metavar="K=V[,K=V]",
-                   help="a variant to compare: prior, recall, nationals, size (repeatable)")
+                   help="a variant to compare: prior, recall, nationals, size, final, margin (repeatable)")
     p.add_argument("--year", type=int, help="only score this season")
     p.add_argument("--status", choices=("amateur", "professional"), help="only score this status")
     p.set_defaults(fn=cmd_evaluate)

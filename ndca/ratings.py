@@ -18,12 +18,13 @@ couples raises a rating more than beating weak ones, and results connect across 
 
 Ratings use the Elo scale: 1500 is an average couple, and a couple rated 200 points higher is
 expected to finish ahead about 76% of the time (400 points: about 91%). Every couple also gets
-two virtual wins and two virtual losses against a 1500 couple, which keeps couples with very
-few results near 1500 instead of at extreme values.
+PRIOR_GAMES virtual wins and losses against a 1500 couple, which keeps couples with very few
+results from extreme values (and keeps the fit defined for couples who never lost).
 
 Weighting: an event with n couples produces n-1 head-to-heads for each couple. Counting each
 as a full game would make one big event outweigh several small ones and make single results
-look far more certain than they are, so each head-to-head counts 1/sqrt(n-1) of a game.
+look far more certain than they are, so each head-to-head counts (n-1)**-SIZE_EXPONENT of a
+game: a bigger event still counts more in total, but less than its number of head-to-heads.
 Head-to-heads between two finalists of a championship-level event at the U.S. National Amateur
 Championships count NATIONALS_FINAL_WEIGHT times as much: a national title means more than a
 win elsewhere, but one result at nationals can still be outweighed by a season of others.
@@ -51,12 +52,16 @@ from .divisions import age_group, level, style
 from .parse import name_key
 
 ALL_AGES = "All ages"
-PRIOR_GAMES = 2.0          # virtual wins AND virtual losses against a 1500-rated couple
+# PRIOR_GAMES and SIZE_EXPONENT were tuned with the accuracy check (ndca/evaluate.py, Dec 2026):
+# 0.25 / 0.35 predicted unseen competitions ~3 points better than 2 / 0.5.
+PRIOR_GAMES = 0.25         # virtual wins AND virtual losses against a 1500-rated couple
 MAX_ITERATIONS = 1000
 TOLERANCE = 1e-7
 RECALL_WEIGHT = 0.5        # cut in the same round, ordered by recall marks
-SIZE_EXPONENT = 0.5        # each head-to-head in an n-couple event counts (n-1)**-SIZE_EXPONENT
+SIZE_EXPONENT = 0.35       # each head-to-head in an n-couple event counts (n-1)**-SIZE_EXPONENT
 NATIONALS_FINAL_WEIGHT = 3.0
+FINAL_WEIGHT = 1.0         # extra weight for head-to-heads between two finalists (any event)
+RECALL_MARGIN = 0.0        # 1 = scale recall-mark results by the margin ((a - b) / a); 0 = off
 NATIONALS = re.compile(r"\bU\.?\s*S\.?\s+National\s+Amateur", re.IGNORECASE)
 
 Couple = tuple[int, int]   # (leader person_id, follower person_id)
@@ -119,10 +124,12 @@ def _outcomes(results: list[Result]):
                 continue
             if b.approx_place > a.approx_place:
                 both_final = a.final_place is not None and b.final_place is not None
-                yield a.couple, b.couple, "place", base * (NATIONALS_FINAL_WEIGHT if boost_final and both_final else 1)
+                w = base * (FINAL_WEIGHT if both_final else 1)
+                yield a.couple, b.couple, "place", w * (NATIONALS_FINAL_WEIGHT if boost_final and both_final else 1)
             elif (a.final_place is None and a.recall_marks is not None and b.recall_marks is not None
                   and a.recall_marks > b.recall_marks):
-                yield a.couple, b.couple, "recall", base * RECALL_WEIGHT
+                margin = (a.recall_marks - b.recall_marks) / a.recall_marks
+                yield a.couple, b.couple, "recall", base * RECALL_WEIGHT * (margin if RECALL_MARGIN else 1)
 
 
 def fit(wins: dict[tuple[Couple, Couple], float], couples: set[Couple],

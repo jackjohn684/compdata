@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       variants:
-        description: "Settings to compare, space-separated; one variant per word, e.g. 'prior=1 nationals=5,recall=0.25' (settings: prior, recall, nationals, size)"
+        description: "Settings to compare, space-separated; one variant per word, e.g. 'prior=1 nationals=5,recall=0.25' (settings: prior, recall, nationals, size, final, margin)"
         required: false
         default: ""
       year:
