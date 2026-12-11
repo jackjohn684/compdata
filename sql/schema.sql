@@ -88,6 +88,10 @@ create table if not exists events (
     category        text,                            -- amateur / professional / open (both)
     primary key (comp_year_id, event_id)
 );
+-- Parsed from the event name by ndca/divisions.py (refreshed by the scraper every run).
+alter table events add column if not exists style text;       -- Latin / Standard / Smooth / Rhythm / Multi-style / Other
+alter table events add column if not exists level text;       -- Championship / Pre-Championship / Novice / Rising Star / Syllabus
+alter table events add column if not exists age_group text;   -- Adult / Collegiate / Youth / Junior / Pre-teen / Senior I-IV
 
 create table if not exists rounds (
     comp_year_id    integer not null,

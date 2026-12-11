@@ -99,6 +99,7 @@ def cmd_sync(args) -> int:
                 parsed, kept, skipped = compmngr.scrape(cm_client, compmngr.BY_ID[cyi])
                 db.replace_competition_results(conn, parsed, published_at,
                                                len(parsed.events) + sum(skipped.values()), dict(skipped))
+                db.delete_unused_placeholder_judges(conn)
                 done += 1
                 log.info("cyi=%s (comp-mngr) stored: kept %s, skipped %s", cyi, dict(kept), dict(skipped))
                 continue
@@ -119,6 +120,13 @@ def cmd_sync(args) -> int:
             log.info("analysis views refreshed (%.0fs)", time.monotonic() - t0)
         except Exception:
             log.exception("refreshing analysis views failed (results are stored; next run retries)")
+
+    try:  # parsing rules can change, so re-check every event's style / level / age group
+        n = db.update_event_divisions(conn)
+        if n:
+            log.info("event style/level/age updated for %d events", n)
+    except Exception:
+        log.exception("updating event divisions failed (next run retries)")
 
     try:  # cheap enough to rebuild every run (analysis.sql recreates its inputs each run anyway)
         from .ratings import compute

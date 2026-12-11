@@ -2,7 +2,7 @@
  *
  * Every view is a fixed, read-only query; visitors only choose people, events and filters.
  * Names come from a third-party site, so they're always inserted as text (never as HTML).
- * Routes:  #/dancer/:id   #/judges-me/:id   #/h2h/:a/:b   #/event/:comp/:event
+ * Routes:  #/dancer/:id[/:year/:style/:level/:age]   #/judges-me/:id   #/h2h/:a/:b   #/event/:comp/:event
  *          #/leaderboard/:year/:status/:style/:age/:board   #/judges
  */
 (() => {
@@ -345,7 +345,23 @@
   }
 
   // Dancer --------------------------------------------------------------------------------
-  async function viewDancer([id], root) {
+  // Filters on a dancer's events. Style, level and age group come from the event name
+  // (ndca/divisions.py), the same rules the leaderboard uses.
+  const LEVELS = ["Championship", "Pre-Championship", "Rising Star", "Novice", "Syllabus"];
+  const RESTRICTED_LEVELS = ["Pre-Championship", "Novice", "Rising Star"];
+  const ANY = "all";
+  function levelMatches(filter, level) {
+    if (filter === ANY) return true;
+    if (filter === "Pre-Champ & Novice") return RESTRICTED_LEVELS.includes(level);
+    return level === filter;
+  }
+  function dancerLink(id, filters) {
+    // filters: [year, style, level, age]; "All ages" from the leaderboard means no age filter.
+    const parts = ["dancer", id, ...filters.map((f) => (f == null || f === "All ages" ? ANY : f))];
+    return "#/" + parts.map((p) => encodeURIComponent(p)).join("/");
+  }
+
+  async function viewDancer([id, fYear = ANY, fStyle = ANY, fLevel = ANY, fAge = ANY], root) {
     // Native append() would print a skipped null as the text "null"; the helper drops it.
     append(root, [
       id ? null : h("h1", {}, "Dancer results"),
@@ -359,7 +375,7 @@
       personHeader(id),
       q(db.from("person_season_summary").select("*").eq("person_id", id).order("year", { ascending: false })),
       fetchAll(() => db.from("person_event_results")
-        .select("comp_year_id,competition,start_date,event_id,event_name,category,partner_id,partner_name,field_size,furthest_round,made_final,final_place,approx_place,score,prelim_rounds,recalls")
+        .select("comp_year_id,competition,start_date,year,event_id,event_name,category,style,level,age_group,partner_id,partner_name,field_size,furthest_round,made_final,final_place,approx_place,score,prelim_rounds,recalls")
         .eq("person_id", id).order("start_date", { ascending: false }).order("event_name")),
     ]);
     body.replaceChildren(el);
@@ -374,12 +390,6 @@
         tile("Avg final place", latest.avg_final_place == null ? "–" : fixed(latest.avg_final_place, 1)),
         tile("Recall rate", pct(latest.recall_rate))));
     }
-    const chart = scoreChart(events);
-    if (chart) {
-      body.append(h("h2", {}, "Finishes over time"),
-        h("p", { class: "muted small" }, "Each dot is one event. Higher is better: 1 = won, 0 = last. Couples cut before the final share the places below everyone who advanced."),
-        h("div", { class: "card" }, chart));
-    }
     if (seasons.length > 1) {
       body.append(h("h2", {}, "By season"), table([
         { label: "Year", key: "year" },
@@ -393,15 +403,55 @@
         { label: "Partners", key: "partners", num: true },
       ], seasons));
     }
-    body.append(h("h2", {}, "Every event"), table([
-      { label: "Date", nowrap: true, render: (r) => fmtDate(r.start_date) },
-      { label: "Competition", key: "competition" },
-      { label: "Event", render: (r) => link(`#/event/${r.comp_year_id}/${r.event_id}`, r.event_name) },
-      { label: "Partner", render: (r) => r.partner_id ? link(`#/dancer/${r.partner_id}`, r.partner_name) : "" },
-      { label: "Result", nowrap: true, render: resultText },
-      { label: "Of", key: "field_size", num: true },
-      { label: "Score", num: true, render: (r) => fixed(r.score, 2) },
-    ], events));
+    // Event filters: only offer values this dancer has, in a fixed order.
+    const present = (key, order) => order.filter((v) => events.some((e) => e[key] === v));
+    const years = [...new Set(events.map((e) => String(e.year)))].sort().reverse();
+    const levels = present("level", LEVELS);
+    const levelOpts = [[ANY, "All levels"], ...levels.slice(0, 1).map((v) => [v, v]),
+      ...(levels.some((v) => RESTRICTED_LEVELS.includes(v)) ? [["Pre-Champ & Novice", "Pre-Champ, Novice & Rising Star"]] : []),
+      ...levels.slice(1).map((v) => [v, v])];
+    const pick = (options, value) => {
+      const el = h("select", {}, options.map(([v, label]) => h("option", { value: v }, label)));
+      el.value = options.some(([v]) => v === value) ? value : ANY;
+      return el;
+    };
+    const yearSel = pick([[ANY, "All seasons"], ...years.map((y) => [y, y])], fYear);
+    const styleSel = pick([[ANY, "All styles"], ...present("style", [...STYLES, "Other"]).map((v) => [v, v])], fStyle);
+    const levelSel = pick(levelOpts, fLevel);
+    const ageSel = pick([[ANY, "All ages"], ...present("age_group", AGE_GROUPS).map((v) => [v, v])], fAge);
+    const out = h("div", {});
+    const draw = () => {
+      const rows = events.filter((e) => (yearSel.value === ANY || String(e.year) === yearSel.value)
+        && (styleSel.value === ANY || e.style === styleSel.value)
+        && levelMatches(levelSel.value, e.level)
+        && (ageSel.value === ANY || e.age_group === ageSel.value));
+      // Keep the address in step so a filtered view can be shared, without re-rendering the page.
+      history.replaceState(null, "", dancerLink(id, [yearSel.value, styleSel.value, levelSel.value, ageSel.value]));
+      const filtered = rows.length !== events.length;
+      const chart = scoreChart(rows);
+      out.replaceChildren(
+        h("p", { class: "muted small" }, filtered ? `Showing ${rows.length} of ${events.length} events.` : `${events.length} events.`),
+        ...(chart ? [h("div", { class: "card" }, chart)] : []),
+        rows.length ? table([
+          { label: "Date", nowrap: true, render: (r) => fmtDate(r.start_date) },
+          { label: "Competition", key: "competition" },
+          { label: "Event", render: (r) => link(`#/event/${r.comp_year_id}/${r.event_id}`, r.event_name) },
+          { label: "Partner", render: (r) => r.partner_id ? link(`#/dancer/${r.partner_id}`, r.partner_name) : "" },
+          { label: "Result", nowrap: true, render: resultText },
+          { label: "Of", key: "field_size", num: true },
+          { label: "Score", num: true, render: (r) => fixed(r.score, 2) },
+        ], rows) : empty("No events match these filters."));
+    };
+    for (const el of [yearSel, styleSel, levelSel, ageSel]) el.addEventListener("change", draw);
+    body.append(h("h2", {}, "Events"),
+      h("p", { class: "muted small" }, "Each dot is one event. Higher is better: 1 = won, 0 = last. Couples cut before the final share the places below everyone who advanced."),
+      h("div", { class: "controls" },
+        h("label", { class: "field" }, "Season", yearSel),
+        h("label", { class: "field" }, "Style", styleSel),
+        h("label", { class: "field" }, "Level", levelSel),
+        h("label", { class: "field" }, "Age group", ageSel)),
+      out);
+    draw();
   }
   function tile(label, value) {
     return h("div", { class: "tile" }, h("div", { class: "label" }, label), h("div", { class: "value" }, value ?? "–"));
@@ -623,7 +673,7 @@
       h("p", {}, "Each multi-dance event becomes a set of head-to-heads: a couple beat everyone who finished below them (final placement, or got further before being cut) and lost to everyone above. Couples cut in the same round are ordered by their recall marks, which counts for half as much. Single-dance events aren't included."),
       h("p", {}, "Two couples get one result per competition. If they met in more than one event (say pre-champ and championship), a placement or round reached decides it over a recall-mark difference, and a split counts as a split. Results between finalists of championship events at the U.S. National Amateur Championships count three times as much."),
       h("p", {}, "The rating is the one that best explains every head-to-head in the season (a Bradley-Terry model), so results connect across competitions: if A beats B in one city and B beats C in another, A is rated above C. Couples with few results stay closer to 1500 until there's more evidence."),
-      h("p", {}, "Every result in a style counts toward a couple's rating, including pre-champ, and for Adult also Youth and Under 21 events. But a couple is listed on the Championship board only if they danced a championship event in that age group; couples at pre-champ, novice or rising star level are listed on the Pre-Champ & Novice board. A couple who dances both appears on both. By default a couple needs results at 2 or more competitions to be listed, since one competition can't show how a couple compares across the season."),
+      h("p", {}, "Every result in a style counts toward a couple's rating, including pre-champ, and for Adult also Youth and Under 21 events. But a couple is listed on the Championship board only if they danced a championship event in that age group; couples who danced only pre-champ, novice or rising star are listed on the Pre-Champ & Novice board. Each couple is on one board. By default a couple needs results at 2 or more competitions to be listed, since one competition can't show how a couple compares across the season."),
       h("p", {}, "Age group and style come from event names, which vary between organizers, so a few events may be grouped imperfectly. A couple is matched across competitions by the same two people or the same two names.")));
     if (!year) { out.append(empty("No seasons loaded yet.")); return; }
     const draw = async () => {
@@ -635,7 +685,8 @@
           .gte("competitions", Number(minSel.value)).order("rating", { ascending: false }).limit(100));
         out.replaceChildren(rows.length ? table([
           { label: "#", num: true, render: (r) => rows.indexOf(r) + 1 },
-          { label: "Couple", render: (r) => [link(`#/dancer/${r.leader_id}`, r.leader_name), " & ", link(`#/dancer/${r.follower_id}`, r.follower_name)] },
+          { label: "Couple", render: (r) => [link(dancerLink(r.leader_id, [year, style, board, age]), r.leader_name), " & ",
+            link(dancerLink(r.follower_id, [year, style, board, age]), r.follower_name)] },
           { label: "Rating", num: true, render: (r) => fixed(r.rating, 0) },
           { label: "Comps", key: "competitions", num: true, title: "Competitions in this division" },
           { label: "Events", key: "events", num: true },

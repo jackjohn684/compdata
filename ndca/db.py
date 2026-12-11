@@ -191,6 +191,37 @@ def _resolve_judges(cur, comp: ParsedCompetition) -> dict[int, int]:
     return {local_id: id_by_key[name_key(v[3])] for local_id, v in comp.judges.items()}
 
 
+def update_event_divisions(conn: psycopg.Connection) -> int:
+    """Store each event's style, level and age group (parsed from its name) so the website can
+    filter by them with the same rules as the leaderboard. Only changed rows are written."""
+    from .divisions import age_group, level, style
+    rows = conn.execute("select comp_year_id, event_id, name, style, level, age_group from events").fetchall()
+    changed = []
+    for cyi, eid, name, st, lv, age in rows:
+        new = (style(name), level(name), age_group(name))
+        if new != (st, lv, age):
+            changed.append((cyi, eid, *new))
+    if changed:
+        with conn.transaction(), conn.cursor() as cur:
+            cur.execute("create temp table event_divisions (comp_year_id integer, event_id integer, "
+                        "style text, level text, age_group text) on commit drop")
+            _copy(cur, "event_divisions", ("comp_year_id", "event_id", "style", "level", "age_group"), changed)
+            cur.execute("""update events e set style = d.style, level = d.level, age_group = d.age_group
+                           from event_divisions d
+                           where e.comp_year_id = d.comp_year_id and e.event_id = d.event_id""")
+    return len(changed)
+
+
+def delete_unused_placeholder_judges(conn: psycopg.Connection) -> int:
+    """Remove "<competition> <year> judge NN" judges (CompMngr judges without a name) that no
+    competition uses any more, e.g. after the judge list let us name them."""
+    with conn.transaction():
+        return conn.execute(
+            """delete from judges j where j.full_name ~ ' judge [0-9]+$'
+               and not exists (select 1 from competition_judges cj where cj.judge_id = j.judge_id)
+               and not exists (select 1 from marks m where m.judge_id = j.judge_id)""").rowcount
+
+
 def _resolve_dances(cur, comp: ParsedCompetition) -> dict[str, int]:
     if not comp.dances:
         return {}

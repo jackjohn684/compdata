@@ -29,8 +29,9 @@ Championships count NATIONALS_FINAL_WEIGHT times as much: a national title means
 win elsewhere, but one result at nationals can still be outweighed by a season of others.
 
 Leaderboards ("boards"): every division's ratings use all of its events, but a couple is LISTED
-on the Championship board only if they danced a championship-level event in that age group, and
-on the Pre-Champ & Novice board only if they danced a pre-champ, novice or rising star event.
+on the Championship board if they danced a championship-level event in that age group, and
+otherwise on the Pre-Champ & Novice board if they danced a pre-champ, novice or rising star event.
+Each couple is on one board only.
 Youth and Under-21 events also count toward the Adult rating (FEEDS), so a couple's results
 there matter, but they appear on the Adult boards only through their own adult events.
 
@@ -219,6 +220,10 @@ def division_events(results: list[Result], canon: dict[Couple, Couple]):
             if board:
                 for target in (age, ALL_AGES):
                     listed[(first.year, status, st, target)][board].update(canon[r.couple] for r in rs)
+    # One board per couple: anyone who danced a championship event is a championship couple,
+    # even if they also entered a pre-champ or rising star event.
+    for boards in listed.values():
+        boards[RESTRICTED] -= boards[CHAMPIONSHIP]
     return divisions, listed
 
 

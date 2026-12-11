@@ -21,9 +21,12 @@ The data file is a series of blocks:
 last names; the person list gives full names and each leader's bib, and the block's person ids
 identify the follower.
 
-What CompMngr doesn't give us: global person ids (people are matched by name), judges' names
-(stored as "<competition> <year> judge 01"), and amateur/professional status (taken from the
-event name). Only "AC-" (amateur couple) and "Professional" events are kept.
+Judges are numbered in the scoresheets; the person page's "List of Judges" ("01 Rita Algarra")
+gives their names, so they match the same judges at NDCA Premier competitions. A judge missing
+from that list is stored as "<competition> <year> judge 01".
+
+What CompMngr doesn't give us: global person ids (people are matched by name) and
+amateur/professional status (taken from the event name). Only "AC-" (amateur couple) and "Professional" events are kept.
 """
 
 from __future__ import annotations
@@ -40,7 +43,7 @@ import requests
 
 from .classify import classify_event_name
 from .divisions import style
-from .parse import Alias, ParsedCompetition, split_result
+from .parse import Alias, ParsedCompetition, clean_name, split_result
 
 log = logging.getLogger(__name__)
 
@@ -131,6 +134,32 @@ class Person:
     @property
     def full(self) -> str:
         return f"{self.first} {self.last}" if self.first else self.last
+
+
+# CompMngr spelling -> the spelling NDCA Premier uses for the same judge, so both link up.
+JUDGE_SPELLING = {
+    "Olga Ginzberg": "Olga Ginzburg",
+    "Ilya Iframov": "Ilya Ifraimov",
+    "Sarway Kaluby": "Sarwat Kaluby",
+    "Stephan Kraul": "Stephan Krauel",
+    "Michelle Mason": "Michele Mason",
+    "Diana McDoanld-LaPana": "Diana McDonald-LaPana",
+    "Dan Rutherford": "Daniel Rutherford",
+    "Anna Shahbayzn": "Anna Shahbazyan",
+    "Bree Watson": "M Bree Watson",
+}
+
+
+def parse_judges(page: str) -> dict[str, str]:
+    """'List of Judges' section: '01 Rita Algarra<br>' -> {'01': 'Rita Algarra'}."""
+    i = page.find("List of Judges")
+    if i < 0:
+        return {}
+    out = {}
+    for num, name in re.findall(r"^\s*(\d+)\s+([^<\n]+?)\s*<br>", page[i:], re.M):
+        name = html.unescape(name).strip()
+        out[num] = JUDGE_SPELLING.get(name, name)
+    return out
 
 
 def parse_people(page: str) -> dict[str, Person]:
@@ -228,6 +257,7 @@ class CompMngrParser:
     def __init__(self, comp: CompMngrCompetition, people_page: str, data: str):
         self.comp = comp
         self.people = parse_people(people_page)
+        self.judge_names = parse_judges(people_page)
         self.by_bib = {p.bib: p for p in self.people.values() if p.bib}
         self.data = data
         self.parsed = ParsedCompetition(comp.comp_year_id)
@@ -333,8 +363,12 @@ class CompMngrParser:
                 for num in judges:
                     if num not in judge_ids:
                         judge_ids[num] = int(num)
-                        full = f"{self.comp.name} {self.comp.year} judge {num}"
-                        self.parsed.judges[int(num)] = (num, None, full, full)
+                        full = self.judge_names.get(num)
+                        if full:
+                            self.parsed.judges[int(num)] = (num, *clean_name(full.split(" ", 1)))
+                        else:
+                            full = f"{self.comp.name} {self.comp.year} judge {num}"
+                            self.parsed.judges[int(num)] = (num, None, full, full)
                 for row in rows[1:]:
                     cid = self._couple(row[0], rnd.ids)
                     if not cid:

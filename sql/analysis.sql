@@ -93,7 +93,7 @@ create index on couple_event_results (comp_year_id, couple_id);
 create view person_event_results with (security_invoker = true) as
 select v.person_id, me.full_name, me.server_id, v.role, v.partner_id, partner.full_name as partner_name,
        comp.comp_year_id, comp.name as competition, comp.start_date, comp.year,
-       e.event_id, e.name as event_name, e.category,
+       e.event_id, e.name as event_name, e.category, e.style, e.level, e.age_group,
        cer.couple_id, cer.field_size, cer.furthest_round, cer.made_final, cer.final_place,
        cer.approx_place, cer.score, cer.prelim_rounds, cer.recalls
 from couple_event_results cer

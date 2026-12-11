@@ -88,8 +88,8 @@ All ages). The scraper rebuilds the `couple_ratings` table at the end of every r
   virtual wins and 2 virtual losses against a 1500 couple, so a single result can't put a
   couple at the top.
 - Two leaderboards per division: **Championship** lists couples who danced a championship-level
-  event in that age group; **Pre-Champ & Novice** lists those who danced pre-champ, novice or
-  rising star. All of a couple's results count toward the rating either way, and Youth and
+  event in that age group; **Pre-Champ & Novice** lists couples who danced only pre-champ, novice
+  or rising star there. Each couple is on one board. All of a couple's results count toward the rating either way, and Youth and
   Under 21 events also count toward the Adult rating.
 - The website lists couples with results at 2+ competitions by default (adjustable). Dancers in
   `NOT_LISTED` in [ndca/ratings.py](ndca/ratings.py) (e.g. not from the US) are left off the
@@ -122,6 +122,10 @@ read-only for that key: row-level security with a select-only policy on every ta
 insert/update/delete on any table or view. The scraper connects as the tables' owner, so it's
 unaffected. Every page is a fixed query; visitors only pick people, events and filters.
 
+A dancer's page can filter their events by season, style, level and age group (stored on
+`events` by the scraper from the event name, with the same rules as the leaderboard), e.g.
+`#/dancer/248/2026/Latin/Championship/Adult`. Names on the leaderboard link to that filtered view.
+
 To publish: Settings → Pages → *Deploy from a branch* → `main`, folder `/docs`.
 
 ### Identifying people
@@ -152,8 +156,10 @@ or changes (its `Last-Modified` date is the "published" date).
 - Only multi-dance amateur (`AC-`) and professional events are kept; pro-am (`L-`/`G-`),
   scholarship series and solos are skipped.
 - CompMngr has no global dancer id, so people are matched by name (see below). Judges are
-  numbered, not named, so they're stored as e.g. "Ohio Star Ball 2026 judge 09" and only
-  compare within that competition.
+  numbered in the scoresheets and named in the person page's "List of Judges"; they're matched
+  by name to the same judges at NDCA Premier competitions. `JUDGE_SPELLING` in
+  [ndca/compmngr.py](ndca/compmngr.py) fixes spellings that differ (e.g. "Ilya Iframov" →
+  "Ilya Ifraimov").
 - Ohio Star Ball 2026's professional events aren't in the published scoresheets.
 
 ## How the site's API works (undocumented, reverse-engineered from `/results/results.js`)
