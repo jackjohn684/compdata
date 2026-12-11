@@ -245,3 +245,19 @@ alter table couple_ratings add primary key (year, status, style, age_group, boar
 alter table couple_ratings add column if not exists competitions integer not null default 0;
 create index if not exists couple_ratings_leader_idx on couple_ratings (leader_id);
 create index if not exists couple_ratings_follower_idx on couple_ratings (follower_id);
+
+-- Every rated couple per division (not only those listed on a leaderboard), for predictions.
+create table if not exists couple_strengths (
+    year           integer not null,
+    status         text not null,
+    style          text not null,
+    age_group      text not null,
+    leader_id      bigint not null references people,
+    follower_id    bigint not null references people,
+    leader_name    text,
+    follower_name  text,
+    rating         numeric(6,1) not null,
+    competitions   integer not null,
+    last_competed  date,
+    primary key (year, status, style, age_group, leader_id, follower_id)
+);

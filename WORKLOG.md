@@ -162,13 +162,24 @@ add nothing beyond per-couple leans.
   predicted in exactly the order they finished, and the six most likely finalists were the six
   finalists.
 
+## 2026-12-11: Predict page
+
+- **Predict** on the website: choose a division, then load an event's entry list and real round
+  structure, or build a field (search couples, "top 6/12/24 rated", unrated couples). It runs
+  2,000 simulated events in the browser and shows each couple's chance to win, finish top 3 and
+  make the final.
+- The simulator was ported to JavaScript (`docs/sim.js`) and checked against the Python version:
+  identical skating results on all 2,624 finals, same probabilities within random variation.
+- New database objects: `couple_strengths` (every rated couple, for predictions) and
+  `event_rounds` (couples, judges and dances in each round of an event).
+
 ---
 
 ## Open items
 
 - [x] Switch the rating settings to prior 0.25, size 0.35 and confirm on live data.
 - [x] Prediction model: tested the panel effect (small) and built a calibrated event simulator.
-- [ ] Predict page on the website: pick an event or build a field and see each couple's chances.
+- [x] Predict page on the website: pick an event or build a field and see each couple's chances.
 - [ ] Forecasts for upcoming competitions once entry lists are published.
 - [ ] Junior I / Junior II aren't separated in age groups yet.
 - [ ] Add more competitions that don't use NDCA Premier, if any.

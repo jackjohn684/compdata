@@ -26,6 +26,7 @@
     { key: "event", label: "Event marks" },
     { key: "leaderboard", label: "Leaderboard" },
     { key: "judges", label: "Judges" },
+    { key: "predict", label: "Predict" },
   ];
 
   // ---------------------------------------------------------------------------------------
@@ -775,12 +776,220 @@
       ], comps) : empty("Nothing loaded yet."));
   }
 
+  // Predict -------------------------------------------------------------------------------
+  // Simulates an event in the browser (docs/sim.js) from couple ratings: build a field by
+  // hand, or start from an event's entry list and round structure.
+  async function viewPredict([year, status, style, age], root) {
+    const comps = await loadedCompetitions();
+    const years = [...new Set(comps.map((c) => c.year).filter(Boolean))].sort((a, b) => b - a);
+    year = years.includes(Number(year)) ? Number(year) : years[0];
+    status = ["amateur", "professional"].includes(status) ? status : "amateur";
+    style = STYLES.includes(style) ? style : "Latin";
+    age = AGE_GROUPS.includes(age) ? age : "Adult";
+    const pick = (options, value) => {
+      const el = h("select", {}, options.map(([v, label]) => h("option", { value: v }, label)));
+      el.value = String(value ?? "");
+      return el;
+    };
+    const yearSel = pick(years.map((y) => [y, y]), year);
+    const statusSel = pick([["amateur", "Amateur"], ["professional", "Professional"]], status);
+    const styleSel = pick(STYLES.map((x) => [x, x]), style);
+    const ageSel = pick(AGE_GROUPS.map((x) => [x, x]), age);
+    for (const el of [yearSel, statusSel, styleSel, ageSel]) {
+      el.addEventListener("change", () => go("predict", yearSel.value, statusSel.value, styleSel.value, ageSel.value));
+    }
+    root.append(h("h1", {}, "Predict"),
+      h("p", { class: "intro" }, "Build a field of couples and simulate the event thousands of times to see each couple's chances. Every simulated judge sees each couple through their rating plus realistic randomness (form on the day, each judge's own view, each dance), recalls couples round by round, and the final is scored with the skating system."),
+      h("div", { class: "controls" },
+        h("label", { class: "field" }, "Season", yearSel),
+        h("label", { class: "field" }, "Division", statusSel),
+        h("label", { class: "field" }, "Style", styleSel),
+        h("label", { class: "field" }, "Age group", ageSel)));
+    const body = h("div", {}, loading("couples"));
+    root.append(body);
+
+    const pool = await fetchAll(() => db.from("couple_strengths")
+      .select("leader_id,follower_id,leader_name,follower_name,rating,competitions")
+      .eq("year", year).eq("status", status).eq("style", style).eq("age_group", age)
+      .order("rating", { ascending: false }));
+    body.replaceChildren();
+    const coupleName = (c) => `${c.leader_name} & ${c.follower_name}`;
+    const keyOf = (c) => `${c.leader_id}-${c.follower_id}`;
+    let field = [];            // {key, name, rating (null = unknown), leader_id, follower_id}
+    let structure = null;      // rounds from a loaded event, or null = automatic
+    let structureNote = "";
+
+    // --- start from an event
+    const compSel = pick([["", "Choose a competition…"], ...comps.filter((c) => c.year === year).map((c) => [c.comp_year_id, `${c.name} (${fmtDate(c.start_date)})`])], "");
+    const eventSel = h("select", { disabled: true }, h("option", { value: "" }, "Choose an event…"));
+    const eventNames = new Map();
+    compSel.addEventListener("change", async () => {
+      eventSel.replaceChildren(h("option", { value: "" }, "Loading…"));
+      eventSel.disabled = true;
+      if (!compSel.value) { eventSel.replaceChildren(h("option", { value: "" }, "Choose an event…")); return; }
+      let evs = await q(db.from("events").select("event_id,name,category,style,age_group")
+        .eq("comp_year_id", compSel.value).order("name"));
+      evs = evs.filter((e) => e.style === style && (age === "All ages" || e.age_group === age)
+        && (e.category === status || e.category === "open"));
+      eventNames.clear();
+      for (const e of evs) eventNames.set(String(e.event_id), e.name);
+      eventSel.replaceChildren(h("option", { value: "" }, evs.length ? "Choose an event…" : "No events in this division"),
+        ...evs.map((e) => h("option", { value: e.event_id }, e.name)));
+      eventSel.disabled = !evs.length;
+    });
+    eventSel.addEventListener("change", async () => {
+      if (!eventSel.value) return;
+      const [entries, rounds] = await Promise.all([
+        q(db.from("person_event_results").select("person_id,partner_id,full_name,partner_name")
+          .eq("comp_year_id", compSel.value).eq("event_id", eventSel.value).eq("role", "leader")),
+        q(db.from("event_rounds").select("round_order,round_name,couples,judges,dances")
+          .eq("comp_year_id", compSel.value).eq("event_id", eventSel.value).order("round_order")),
+      ]);
+      const byIds = new Map(pool.map((c) => [keyOf(c), c]));
+      const byNames = new Map(pool.map((c) => [coupleName(c).toLowerCase(), c]));
+      field = entries.map((e) => {
+        const c = byIds.get(`${e.person_id}-${e.partner_id}`) || byNames.get(`${e.full_name} & ${e.partner_name}`.toLowerCase());
+        return { key: c ? keyOf(c) : `x${e.person_id}-${e.partner_id}`, name: `${e.full_name} & ${e.partner_name}`,
+                 rating: c ? Number(c.rating) : null, leader_id: e.person_id, follower_id: e.partner_id };
+      });
+      const usable = rounds.filter((r) => r.couples > 0 && r.judges > 0 && r.dances > 0);
+      structure = usable.length ? usable.map((r, i) => ({ recall: i + 1 < usable.length ? usable[i + 1].couples : null,
+                                                        judges: r.judges, dances: r.dances })) : null;
+      structureNote = structure ? `${eventNames.get(String(eventSel.value))}: ${usable.map((r) => r.couples).join(" → ")} couples, ${usable[usable.length - 1].judges} judges, ${usable[usable.length - 1].dances} dances` : "";
+      if (structure) { judgesIn.value = usable[usable.length - 1].judges; dancesIn.value = usable[usable.length - 1].dances; }
+      drawField();
+    });
+
+    // --- add couples by hand
+    const search = h("input", { type: "search", placeholder: "Search couples in this division", "aria-label": "Search couples" });
+    const matches = h("div", { class: "button-row" });
+    search.addEventListener("input", () => {
+      const t = search.value.trim().toLowerCase();
+      const have = new Set(field.map((f) => f.key));
+      const hits = t.length < 2 ? [] : pool.filter((c) => !have.has(keyOf(c)) && coupleName(c).toLowerCase().includes(t)).slice(0, 8);
+      matches.replaceChildren(...hits.map((c) => {
+        const b = h("button", { type: "button" }, `+ ${coupleName(c)} (${fixed(c.rating, 0)})`);
+        b.addEventListener("click", () => { addCouple(c); search.value = ""; matches.replaceChildren(); });
+        return b;
+      }));
+    });
+    const addCouple = (c) => {
+      if (field.some((f) => f.key === keyOf(c))) return;
+      field.push({ key: keyOf(c), name: coupleName(c), rating: Number(c.rating), leader_id: c.leader_id, follower_id: c.follower_id });
+      structure = null; structureNote = "";
+      drawField();
+    };
+    const topButtons = [6, 12, 24].map((n) => {
+      const b = h("button", { type: "button" }, `Top ${n} rated (2+ comps)`);
+      b.addEventListener("click", () => {
+        field = []; structure = null; structureNote = "";
+        pool.filter((c) => c.competitions >= 2).slice(0, n).forEach(addCouple);
+        drawField();
+      });
+      return b;
+    });
+    const unknown = h("button", { type: "button" }, "+ Unrated couple");
+    let unknownCount = 0;
+    unknown.addEventListener("click", () => {
+      unknownCount++;
+      field.push({ key: `u${unknownCount}`, name: `Unrated couple ${unknownCount}`, rating: null });
+      structure = null; structureNote = "";
+      drawField();
+    });
+    const clear = h("button", { type: "button" }, "Clear");
+    clear.addEventListener("click", () => { field = []; structure = null; structureNote = ""; drawField(); });
+
+    const judgesIn = h("input", { type: "number", min: 3, max: 21, value: 7, "aria-label": "Judges" });
+    const dancesIn = h("input", { type: "number", min: 1, max: 10, value: 5, "aria-label": "Dances" });
+    for (const el of [judgesIn, dancesIn]) el.addEventListener("change", () => { structure = null; structureNote = ""; drawField(); });
+    const runBtn = h("button", { type: "button", class: "primary" }, "Run simulation");
+    const fieldOut = h("div", {});
+    const resultOut = h("div", {});
+
+    const roundsFor = () => {
+      const J = Math.max(3, Math.min(21, Number(judgesIn.value) || 7));
+      const D = Math.max(1, Math.min(10, Number(dancesIn.value) || 5));
+      return structure || CompSim.defaultRounds(field.length, J, D);
+    };
+    const describe = (rounds) => {
+      const sizes = [field.length]; for (const r of rounds) if (r.recall != null) sizes.push(Math.min(r.recall, sizes[sizes.length - 1]));
+      return `${sizes.join(" → ")} couples · ${rounds[rounds.length - 1].judges} judges · ${rounds[rounds.length - 1].dances} dances`;
+    };
+    function drawField() {
+      resultOut.replaceChildren();
+      runBtn.disabled = field.length < 2;
+      if (!field.length) { fieldOut.replaceChildren(empty("No couples yet. Load an event, add the top-rated couples, or search.")); return; }
+      fieldOut.replaceChildren(
+        h("p", { class: "muted small" }, structureNote ? `Structure from ${structureNote}.` : `Rounds: ${describe(roundsFor())} (typical structure for this field size).`),
+        table([
+          { label: "Couple", render: (r) => r.name },
+          { label: "Rating", num: true, render: (r) => (r.rating == null ? "unrated" : fixed(r.rating, 0)) },
+          { label: "", render: (r) => {
+            const b = h("button", { type: "button", class: "link", "aria-label": `Remove ${r.name}` }, "remove");
+            b.addEventListener("click", () => { field = field.filter((f) => f !== r); structure = null; structureNote = ""; drawField(); });
+            return b;
+          } },
+        ], field));
+    }
+
+    const bar = (p) => h("span", { class: "prob" },
+      h("span", { class: "track", "aria-hidden": "true" }, h("span", { class: "fill", style: `width:${Math.round(p * 100)}%` })),
+      h("span", { class: "value" }, p >= 0.995 ? ">99%" : p > 0 && p < 0.005 ? "<1%" : Math.round(p * 100) + "%"));
+
+    runBtn.addEventListener("click", () => {
+      if (field.length < 2) return;
+      const rounds = roundsFor();
+      runBtn.disabled = true;
+      resultOut.replaceChildren(h("p", { class: "loading", role: "status" }, "Simulating…"));
+      // let the "Simulating…" message paint before the (synchronous) simulation runs
+      setTimeout(() => {
+        try {
+          const sims = field.length > 30 ? 1000 : 2000;
+          const res = CompSim.simulate(field.map((f) => f.rating), rounds, { sims });
+          const rows = field.map((f, i) => ({ ...f, win: res.win[i], final: res.final[i],
+            podium: res.places[i].slice(0, 3).reduce((s, x) => s + x, 0), expected: res.expected[i] }))
+            .sort((a, b) => b.win - a.win || b.podium - a.podium || b.final - a.final);
+          resultOut.replaceChildren(
+            h("h2", {}, "Chances"),
+            h("p", { class: "muted small" }, `${sims.toLocaleString()} simulated events · ${describe(rounds)}. Ratings include every result this season, so for an event that already happened the prediction has seen its result.`),
+            table([
+              { label: "#", num: true, render: (r) => rows.indexOf(r) + 1 },
+              { label: "Couple", render: (r) => r.name },
+              { label: "Rating", num: true, render: (r) => (r.rating == null ? "unrated" : fixed(r.rating, 0)) },
+              { label: "Win", num: true, render: (r) => bar(r.win) },
+              { label: "Top 3", num: true, render: (r) => bar(r.podium) },
+              { label: "Make final", num: true, render: (r) => bar(r.final) },
+              { label: "Avg place in final", num: true, title: "Average finishing place when they make the final", render: (r) => (r.expected == null ? "–" : fixed(r.expected, 1)) },
+            ], rows));
+        } catch (e) { resultOut.replaceChildren(errorBox(e)); }
+        runBtn.disabled = field.length < 2;
+      }, 30);
+    });
+
+    append(body, [
+      h("h2", {}, "Field"),
+      pool.length ? null : empty("No rated couples in this division yet."),
+      h("div", { class: "controls" },
+        h("label", { class: "field" }, "Start from an event", compSel),
+        h("label", { class: "field" }, "Event", eventSel)),
+      h("div", { class: "button-row" }, ...topButtons, unknown, clear),
+      h("div", { class: "controls" }, search),
+      matches,
+      fieldOut,
+      h("div", { class: "controls" },
+        h("label", { class: "field" }, "Judges", judgesIn),
+        h("label", { class: "field" }, "Dances", dancesIn),
+        runBtn),
+      resultOut]);
+    drawField();
+  }
+
   // ---------------------------------------------------------------------------------------
   // Router
   // ---------------------------------------------------------------------------------------
   const ROUTES = {
     "": viewHome, dancer: viewDancer, "judges-me": viewJudgesMe, h2h: viewH2H,
-    event: viewEvent, leaderboard: viewLeaderboard, judges: viewJudges,
+    event: viewEvent, leaderboard: viewLeaderboard, judges: viewJudges, predict: viewPredict,
   };
   function go(...parts) {
     while (parts.length && (parts[parts.length - 1] === "" || parts[parts.length - 1] == null)) parts.pop();

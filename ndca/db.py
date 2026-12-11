@@ -369,6 +369,13 @@ def replace_couple_ratings(conn: psycopg.Connection, divisions: list) -> int:
                     rows.append((d.year, d.status, d.style, d.age_group, board, lid, fid,
                                  names.get(lid), names.get(fid), round(s.rating, 1), rank, s.competitions, s.events,
                                  s.finals, s.wins, s.beat, s.lost_to, s.last_date))
+        strengths = [(d.year, d.status, d.style, d.age_group, lid, fid, names.get(lid), names.get(fid),
+                      round(s.rating, 1), s.competitions, s.last_date)
+                     for d in divisions for (lid, fid), s in d.stats.items()]
+        cur.execute("delete from couple_strengths")
+        _copy(cur, "couple_strengths", ("year", "status", "style", "age_group", "leader_id", "follower_id",
+                                        "leader_name", "follower_name", "rating", "competitions",
+                                        "last_competed"), strengths)
         cur.execute("delete from couple_ratings")
         _copy(cur, "couple_ratings",
               ("year", "status", "style", "age_group", "board", "leader_id", "follower_id", "leader_name",

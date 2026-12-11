@@ -185,3 +185,25 @@ tr.hl td { background: var(--highlight); }
 details { margin: 16px 0; max-width: 75ch; }
 details summary { cursor: pointer; color: var(--link); }
 details p { margin-top: 8px; }
+
+/* Predict page --------------------------------------------------------------------------- */
+button {
+  font: inherit; color: var(--text); background: var(--surface); cursor: pointer;
+  border: 1px solid var(--border); border-radius: 8px; padding: 7px 12px;
+}
+button:hover { background: var(--surface-2); }
+button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+button.primary:hover { filter: brightness(1.05); }
+button:disabled { opacity: 0.55; cursor: default; }
+button.link { border: none; background: none; color: var(--link); padding: 0 4px; }
+input[type="number"] {
+  font: inherit; color: var(--text); background: var(--surface); width: 6em;
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+}
+.button-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+/* probability: the number is the text; the bar beside it only reinforces it */
+.prob { display: inline-flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.prob .track { width: 90px; height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+.prob .fill { height: 100%; background: var(--series); border-radius: 0 4px 4px 0; }
+.prob .value { min-width: 3.2em; text-align: right; }
+@media (max-width: 640px) { .prob .track { width: 48px; } }

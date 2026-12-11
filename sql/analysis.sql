@@ -22,7 +22,8 @@ begin
         where n.nspname = 'public'
           and c.relname in ('couple_event_results', 'person_event_results', 'person_season_summary',
                             'final_marks', 'prelim_marks', 'judge_final_agreement',
-                            'judge_recall_agreement', 'judge_person_marks', 'judge_studio_marks')
+                            'judge_recall_agreement', 'judge_person_marks', 'judge_studio_marks',
+                            'event_rounds')
     loop
         if r.relkind = 'm' then
             execute format('drop materialized view if exists public.%I cascade', r.relname);
@@ -87,6 +88,19 @@ select comp_year_id, event_id, couple_id, field_size, rounds_in_event, rounds_da
 from placed;
 create unique index on couple_event_results (comp_year_id, event_id, couple_id);
 create index on couple_event_results (comp_year_id, couple_id);
+
+
+-- Each round of an event: how many couples danced it, and how many judges and dances it had
+-- (the Predict page uses an event's real structure).
+create view event_rounds with (security_invoker = true) as
+select r.comp_year_id, r.event_id, r.round_id, r.round_order, r.name as round_name, r.scoring_method,
+       (select count(*) from placements p
+         where p.comp_year_id = r.comp_year_id and p.event_id = r.event_id and p.round_id = r.round_id) as couples,
+       (select count(distinct m.judge_id) from marks m
+         where m.comp_year_id = r.comp_year_id and m.event_id = r.event_id and m.round_id = r.round_id) as judges,
+       (select count(distinct m.dance_id) from marks m
+         where m.comp_year_id = r.comp_year_id and m.event_id = r.event_id and m.round_id = r.round_id) as dances
+from rounds r;
 
 
 -- The same, once per dancer (leaders and followers both get a row), with names and dates.

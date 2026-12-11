@@ -128,6 +128,13 @@ competitions only: when it says 55% to win, that happened 56% of the time.
 Judges' individual leans toward couples (or studios) were tested and add only about half a
 point of accuracy, so they're supported (`leans`) but off by default.
 
+The website's **Predict** page runs the same simulator in the browser ([docs/sim.js](docs/sim.js),
+a port tested against the Python version: identical skating results on all 2,624 finals, and the
+same probabilities within random variation). Pick a division, then load an event's entry list
+and real round structure (from the `event_rounds` view) or build a field from `couple_strengths`
+(every rated couple, not only those listed on a leaderboard). Keep `NOISE` in sim.js in step with
+ndca/predict.py.
+
 ### Website ([docs/](docs/))
 
 A static page on GitHub Pages that reads the database directly from the browser using
