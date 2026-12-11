@@ -97,6 +97,19 @@ All ages). The scraper rebuilds the `couple_ratings` table at the end of every r
 - A couple is the same across competitions when both people match **or** both names match
   exactly, because ndcapremier sometimes gives a dancer a new `Server_ID`.
 
+#### Checking rating accuracy ([ndca/evaluate.py](ndca/evaluate.py))
+
+To judge a change to the rating settings by a number instead of by eye, the accuracy check
+hides each competition in turn, fits ratings from everything else, and counts how often the
+higher-rated couple actually finished ahead at the hidden competition. It reports the share
+correct and the log loss (lower is better; it punishes confident wrong predictions), for all
+pairs, championship-level events, and championship finals. It only reads the database.
+
+Run it from GitHub: **Actions → Check rating accuracy → Run workflow**, optionally listing
+variants to compare against the current settings, e.g. `prior=1 nationals=5,recall=0.25`
+(settings: `prior`, `recall`, `nationals`, `size`). The table is on the run's summary page.
+Locally: `python -m ndca evaluate --set prior=1 --set nationals=5` with `DATABASE_URL` set.
+
 ### Website ([docs/](docs/))
 
 A static page on GitHub Pages that reads the database directly from the browser using
@@ -189,6 +202,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 export DATABASE_URL='postgresql://...'
 .venv/bin/python -m ndca sync --min-year 2026 --limit 3
 .venv/bin/python -m ndca sync --comp 1488 --force     # re-scrape one competition
+.venv/bin/python -m ndca evaluate --set prior=1       # rating accuracy, current vs. a variant
 ```
 
 ## Cost and size

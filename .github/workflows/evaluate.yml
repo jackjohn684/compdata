@@ -1,0 +1,47 @@
+name: Check rating accuracy
+
+# Manual only. Read-only: hides each competition in turn and checks how well the ratings
+# predict it. Results appear on the run's summary page.
+on:
+  workflow_dispatch:
+    inputs:
+      variants:
+        description: "Settings to compare, space-separated; one variant per word, e.g. 'prior=1 nationals=5,recall=0.25' (settings: prior, recall, nationals, size)"
+        required: false
+        default: ""
+      year:
+        description: "Only score this season (blank = all)"
+        required: false
+        default: ""
+      status:
+        description: "Only score this status"
+        type: choice
+        options: ["all", "amateur", "professional"]
+        default: "all"
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Evaluate
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          VARIANTS: ${{ inputs.variants }}
+          YEAR: ${{ inputs.year }}
+          STATUS: ${{ inputs.status }}
+        run: |
+          args=(evaluate)
+          for v in $VARIANTS; do args+=(--set "$v"); done
+          [ -n "$YEAR" ] && args+=(--year "$YEAR")
+          [ "$STATUS" != "all" ] && args+=(--status "$STATUS")
+          python -m ndca "${args[@]}"

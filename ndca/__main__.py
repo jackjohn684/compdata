@@ -4,6 +4,7 @@
   python -m ndca sync --min-year 2024 --max-minutes 300
   python -m ndca sync --comp 1488 --force
   python -m ndca preview --comp 1488  # scrape one comp, print a summary, no database
+  python -m ndca evaluate --set prior=1 # how well ratings predict unseen results (read-only)
 """
 
 from __future__ import annotations
@@ -138,6 +139,35 @@ def cmd_sync(args) -> int:
     return 1 if failed and not done else 0
 
 
+def cmd_evaluate(args) -> int:
+    from . import db, evaluate
+    dsn = os.environ.get("DATABASE_URL")
+    if not dsn:
+        log.error("DATABASE_URL is not set")
+        return 2
+    try:
+        variants = [evaluate.parse_setting(s) for s in args.set or []]
+    except ValueError as e:
+        log.error("%s", e)
+        return 2
+    with db.connect(dsn) as conn:
+        results = db.load_rating_inputs(conn)
+    log.info("loaded %d results", len(results))
+    reports = []
+    for label, settings in [(f"current ({evaluate.current_settings()})", {}),
+                            *[(", ".join(f"{k}={v:g}" for k, v in v.items()), v) for v in variants]]:
+        r = evaluate.evaluate(results, label, settings, year=args.year, status=args.status)
+        log.info("%s: %.0fs", label, r.seconds)
+        reports.append(r)
+    text = evaluate.format_reports(reports)
+    print(text)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as f:
+            f.write("## Rating accuracy (leave one competition out)\n" + text + "\n")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m ndca", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -166,6 +196,13 @@ def main(argv=None) -> int:
     common(p)
     p.add_argument("--show", type=int, default=15, help="how many kept event names to print")
     p.set_defaults(fn=cmd_preview)
+
+    p = sub.add_parser("evaluate", help="check how well the ratings predict unseen competitions")
+    p.add_argument("--set", action="append", metavar="K=V[,K=V]",
+                   help="a variant to compare: prior, recall, nationals, size (repeatable)")
+    p.add_argument("--year", type=int, help="only score this season")
+    p.add_argument("--status", choices=("amateur", "professional"), help="only score this status")
+    p.set_defaults(fn=cmd_evaluate)
 
     args = ap.parse_args(argv)
     if args.cmd == "preview" and not args.comp:

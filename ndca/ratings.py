@@ -52,6 +52,7 @@ PRIOR_GAMES = 2.0          # virtual wins AND virtual losses against a 1500-rate
 MAX_ITERATIONS = 1000
 TOLERANCE = 1e-7
 RECALL_WEIGHT = 0.5        # cut in the same round, ordered by recall marks
+SIZE_EXPONENT = 0.5        # each head-to-head in an n-couple event counts (n-1)**-SIZE_EXPONENT
 NATIONALS_FINAL_WEIGHT = 3.0
 NATIONALS = re.compile(r"\bU\.?\s*S\.?\s+National\s+Amateur", re.IGNORECASE)
 
@@ -99,7 +100,7 @@ def _outcomes(results: list[Result]):
     kind is 'place' (better placement or got further) or 'recall' (cut in the same round,
     more recall marks)."""
     first = results[0]
-    base = 1 / math.sqrt(len(results) - 1)
+    base = (len(results) - 1) ** -SIZE_EXPONENT
     boost_final = (NATIONALS.search(first.competition or "") is not None
                    and level(first.event_name) == "Championship")
     ordered = sorted(results, key=lambda r: (r.approx_place, -(r.recall_marks or 0)))
@@ -115,10 +116,12 @@ def _outcomes(results: list[Result]):
                 yield a.couple, b.couple, "recall", base * RECALL_WEIGHT
 
 
-def fit(wins: dict[tuple[Couple, Couple], float], couples: set[Couple]) -> dict[Couple, float]:
+def fit(wins: dict[tuple[Couple, Couple], float], couples: set[Couple],
+        start: dict[Couple, float] | None = None, tolerance: float = TOLERANCE) -> dict[Couple, float]:
     """Bradley-Terry strengths by minorization-maximization (Hunter 2004), with a prior of
     PRIOR_GAMES virtual wins and losses against a fixed opponent of strength 1.
-    Returns Elo-scale ratings (1500 + 400*log10(strength))."""
+    Returns Elo-scale ratings (1500 + 400*log10(strength)). `start` (Elo ratings) only
+    speeds up convergence; the answer is the same."""
     idx = {c: i for i, c in enumerate(sorted(couples))}
     n = len(idx)
     won = [PRIOR_GAMES] * n
@@ -132,7 +135,7 @@ def fit(wins: dict[tuple[Couple, Couple], float], couples: set[Couple]) -> dict[
         nbrs[i].append((j, k))
         nbrs[j].append((i, k))
 
-    g = [1.0] * n
+    g = [10 ** (((start or {}).get(c, 1500.0) - 1500) / 400) for c in sorted(couples)]
     for _ in range(MAX_ITERATIONS):
         new = []
         for i in range(n):
@@ -143,7 +146,7 @@ def fit(wins: dict[tuple[Couple, Couple], float], couples: set[Couple]) -> dict[
             new.append(won[i] / denom)
         change = max(abs(math.log(a / b)) for a, b in zip(new, g)) if n else 0
         g = new
-        if change < TOLERANCE:
+        if change < tolerance:
             break
     return {c: 1500 + 400 * math.log10(g[i]) for c, i in idx.items()}
 
@@ -181,9 +184,9 @@ def canonical_couples(results: list[Result]) -> dict[Couple, Couple]:
     return {r.couple: latest[find(("id", r.couple))].couple for r in results}
 
 
-def compute(results: list[Result]) -> list[Division]:
-    """Ratings for every (year, status, style, age group), plus each (year, status, style, ALL_AGES)."""
-    canon = canonical_couples(results)
+def division_events(results: list[Result], canon: dict[Couple, Couple]):
+    """Group events into divisions. Returns ({(year, status, style, age): [event results]},
+    {division: {board: listed couples}})."""
     by_event: dict[tuple[int, int], list[Result]] = defaultdict(list)
     for r in results:
         by_event[(r.comp_year_id, r.event_id)].append(r)
@@ -208,13 +211,53 @@ def compute(results: list[Result]) -> list[Division]:
             if board:
                 for target in (age, ALL_AGES):
                     listed[(first.year, status, st, target)][board].update(canon[r.couple] for r in rs)
+    return divisions, listed
+
+
+Meetings = dict[tuple[int, Couple, Couple], list[tuple[Couple, str, float]]]
+
+
+def meetings(events: list[list[Result]], canon: dict[Couple, Couple]) -> Meetings:
+    """(competition, couple a, couple b) -> every outcome between them there (a < b)."""
+    met: Meetings = defaultdict(list)
+    for rs in events:
+        for w, l, kind, weight in _outcomes(rs):
+            w, l = canon[w], canon[l]
+            if w != l:
+                met[(rs[0].comp_year_id, min(w, l), max(w, l))].append((w, kind, weight))
+    return met
+
+
+def resolve(outcomes: list[tuple[Couple, str, float]], a: Couple):
+    """One result for a pair at one competition: (weight, share a won, share b won).
+    A placement or round reached decides it over recall marks; a split counts as a split."""
+    decisive = [o for o in outcomes if o[1] == "place"] or outcomes
+    weight = max(o[2] for o in decisive)
+    a_won = sum(1 for o in decisive if o[0] == a)
+    return weight, a_won / len(decisive), (len(decisive) - a_won) / len(decisive)
+
+
+def pair_wins(met: Meetings, skip_comp: int | None = None) -> dict[tuple[Couple, Couple], float]:
+    """Weighted wins between couples, for fit(); optionally leaving one competition out."""
+    wins: dict[tuple[Couple, Couple], float] = defaultdict(float)
+    for (comp, a, b), outcomes in met.items():
+        if comp == skip_comp:
+            continue
+        weight, a_share, b_share = resolve(outcomes, a)
+        wins[(a, b)] += weight * a_share
+        wins[(b, a)] += weight * b_share
+    return {k: v for k, v in wins.items() if v > 0}
+
+
+def compute(results: list[Result]) -> list[Division]:
+    """Ratings for every (year, status, style, age group), plus each (year, status, style, ALL_AGES)."""
+    canon = canonical_couples(results)
+    divisions, listed = division_events(results, canon)
 
     out = []
     for (year, status, st, age), events in sorted(divisions.items()):
         div = Division(year, status, st, age)
         div.boards = listed[(year, status, st, age)]
-        # (competition, couple pair) -> every outcome between them there
-        met: dict[tuple[int, Couple, Couple], list[tuple[Couple, str, float]]] = defaultdict(list)
         for rs in events:
             for r in rs:
                 s = div.stats.setdefault(canon[r.couple], CoupleStats())
@@ -223,25 +266,14 @@ def compute(results: list[Result]) -> list[Division]:
                 s.wins += r.final_place == 1
                 if s.last_date is None or (r.start_date and r.start_date > s.last_date):
                     s.last_date = r.start_date
-            for w, l, kind, weight in _outcomes(rs):
-                w, l = canon[w], canon[l]
-                if w != l:
-                    met[(rs[0].comp_year_id, min(w, l), max(w, l))].append((w, kind, weight))
-
-        wins: dict[tuple[Couple, Couple], float] = defaultdict(float)
+        met = meetings(events, canon)
         for (_, a, b), outcomes in met.items():
-            decisive = [o for o in outcomes if o[1] == "place"] or outcomes
-            weight = max(o[2] for o in decisive)
-            a_won = sum(1 for o in decisive if o[0] == a)
-            b_won = len(decisive) - a_won
-            wins[(a, b)] += weight * a_won / len(decisive)
-            wins[(b, a)] += weight * b_won / len(decisive)
-            if a_won != b_won:
-                winner, loser = (a, b) if a_won > b_won else (b, a)
+            _, a_share, b_share = resolve(outcomes, a)
+            if a_share != b_share:
+                winner, loser = (a, b) if a_share > b_share else (b, a)
                 div.stats[winner].beat += 1
                 div.stats[loser].lost_to += 1
-        wins = {k: v for k, v in wins.items() if v > 0}
-        for c, rating in fit(wins, set(div.stats)).items():
+        for c, rating in fit(pair_wins(met), set(div.stats)).items():
             div.stats[c].rating = rating
         out.append(div)
     return out
