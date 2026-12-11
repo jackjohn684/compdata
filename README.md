@@ -114,6 +114,20 @@ variants to compare against the current settings, e.g. `prior=1 nationals=5,reca
 (settings: `prior`, `recall`, `nationals`, `size`, `final`, `margin`). The table is on the run's summary page.
 Locally: `python -m ndca evaluate --set prior=1 --set nationals=5` with `DATABASE_URL` set.
 
+### Predicting events ([ndca/predict.py](ndca/predict.py), [ndca/skating.py](ndca/skating.py))
+
+The simulator runs an event a few thousand times to estimate each couple's chance to win, make
+the final, and finish in each place. In every simulation, each judge in each dance sees a
+couple as *strength (from the rating) + form on the day + that judge's view + this dance +
+noise*; the sizes of those random parts were measured from real judges' marks in 927 finals.
+Preliminary rounds recall the couples with the most marks; the final is scored with the
+skating system (Rules 5–11), which reproduces 2,616 of 2,620 official finals in the data.
+The rating-to-strength scale was calibrated on 717 past events using ratings from other
+competitions only: when it says 55% to win, that happened 56% of the time.
+
+Judges' individual leans toward couples (or studios) were tested and add only about half a
+point of accuracy, so they're supported (`leans`) but off by default.
+
 ### Website ([docs/](docs/))
 
 A static page on GitHub Pages that reads the database directly from the browser using

@@ -1,2 +1,3 @@
 requests>=2.31
 psycopg[binary]>=3.2
+numpy>=1.26             # ndca/predict.py (event simulator)

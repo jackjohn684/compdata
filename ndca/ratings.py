@@ -60,7 +60,8 @@ TOLERANCE = 1e-7
 RECALL_WEIGHT = 0.5        # cut in the same round, ordered by recall marks
 SIZE_EXPONENT = 0.35       # each head-to-head in an n-couple event counts (n-1)**-SIZE_EXPONENT
 NATIONALS_FINAL_WEIGHT = 3.0
-FINAL_WEIGHT = 1.0         # extra weight for head-to-heads between two finalists (any event)
+FINAL_WEIGHT = 2.0         # head-to-heads between two finalists (any event) count double:
+                           # +0.5 points on championship finals in the accuracy check (Dec 2026)
 RECALL_MARGIN = 0.0        # 1 = scale recall-mark results by the margin ((a - b) / a); 0 = off
 NATIONALS = re.compile(r"\bU\.?\s*S\.?\s+National\s+Amateur", re.IGNORECASE)
 

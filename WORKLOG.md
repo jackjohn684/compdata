@@ -116,13 +116,59 @@ prior 0.25 with size 0.35 is the best overall: about 3 points more accurate than
 settings with fewer confident mistakes. Smaller priors are right slightly more often but
 overconfident.
 
+## 2026-12-11: New rating settings live; finals count double
+
+- **Switched to prior 0.25, size 0.35** (`4ad145d`). On live data the accuracy check went from
+  84.3% to **87.5%** of pairs predicted correctly.
+- **Finals count 2×:** tested the idea that results between finalists should matter more.
+  Championship-finals accuracy went from 89.8% to 90.3%, with no loss elsewhere, so it's on.
+- **Recall margin** (counting a 15–14 recall-mark edge less than 15–6) was slightly worse, so it
+  stays off: even narrow recall differences carry information.
+
+## 2026-12-11: Does the judging panel matter?
+
+Before building a prediction model, tested whether knowing who is judging improves predictions,
+hiding each competition in turn:
+
+| Model | Each judge's ordering of two finalists | Who finishes ahead |
+|---|---|---|
+| Ratings only | 75.1% | 74.2% |
+| + each judge's lean toward each couple | 75.9% | 74.5% |
+| + each judge's lean toward each studio | 75.5% | 74.6% |
+| + both | 75.9% | 74.8% |
+
+Judges' personal leans are real but small, and across a panel of 7–15 judges they mostly cancel
+out. **Results are decided overwhelmingly by the couples, not by who is judging.** Studio leans
+add nothing beyond per-couple leans.
+
+## 2026-12-11: Event simulator
+
+- **Skating system** (`ndca/skating.py`): Rules 5–11; reproduces 2,616 of 2,620 official finals
+  from the judges' marks (the 4 differences look like data or scoring-software quirks).
+- **Randomness measured from real marks** (927 finals): a judge's own view of a couple (0.47)
+  and the couple's form on the day (0.43) are the biggest sources; dance-to-dance variation is
+  tiny (0.08). Couples who dance one dance well usually dance them all well.
+- **Simulator** (`ndca/predict.py`): runs an event round by round thousands of times and
+  reports each couple's chance to win, make the final and finish in each place. Calibrated on 717
+  past events using ratings from other competitions only:
+
+  | Said | Won | | Said | Made final |
+  |---|---|---|---|---|
+  | 15% | 13% | | 15% | 12% |
+  | 55% | 56% | | 55% | 55% |
+  | 97% | 97% | | 85% | 84% |
+
+- **Example:** Ohio Star Ball amateur Latin, predicted without its own results: the top four were
+  predicted in exactly the order they finished, and the six most likely finalists were the six
+  finalists.
+
 ---
 
 ## Open items
 
-- [ ] Switch the rating settings to prior 0.25, size 0.35 and confirm on live data.
-- [ ] Prediction model: use each judge's past marks to predict results for a given panel, then
-      simulate events to give each couple's chance of making the final or winning. Measure
-      first whether knowing the panel improves on the ratings alone.
+- [x] Switch the rating settings to prior 0.25, size 0.35 and confirm on live data.
+- [x] Prediction model: tested the panel effect (small) and built a calibrated event simulator.
+- [ ] Predict page on the website: pick an event or build a field and see each couple's chances.
+- [ ] Forecasts for upcoming competitions once entry lists are published.
 - [ ] Junior I / Junior II aren't separated in age groups yet.
 - [ ] Add more competitions that don't use NDCA Premier, if any.
