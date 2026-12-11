@@ -238,5 +238,6 @@ create table if not exists couple_ratings (
 alter table couple_ratings add column if not exists board text not null default 'Championship';
 alter table couple_ratings drop constraint if exists couple_ratings_pkey;
 alter table couple_ratings add primary key (year, status, style, age_group, board, leader_id, follower_id);
+alter table couple_ratings add column if not exists competitions integer not null default 0;
 create index if not exists couple_ratings_leader_idx on couple_ratings (leader_id);
 create index if not exists couple_ratings_follower_idx on couple_ratings (follower_id);

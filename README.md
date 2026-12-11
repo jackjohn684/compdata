@@ -91,6 +91,9 @@ All ages). The scraper rebuilds the `couple_ratings` table at the end of every r
   event in that age group; **Pre-Champ & Novice** lists those who danced pre-champ, novice or
   rising star. All of a couple's results count toward the rating either way, and Youth and
   Under 21 events also count toward the Adult rating.
+- The website lists couples with results at 2+ competitions by default (adjustable). Dancers in
+  `NOT_LISTED` in [ndca/ratings.py](ndca/ratings.py) (e.g. not from the US) are left off the
+  leaderboards; their results still count toward everyone else's ratings.
 - Style, age group and level are parsed from event names ([ndca/divisions.py](ndca/divisions.py)).
   Events without an age marker count as Adult. "Open" events (amateur and professional couples)
   count in both leaderboards.

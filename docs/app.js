@@ -604,7 +604,7 @@
     const styleSel = select(STYLES.map((x) => [x, x]), style);
     const ageSel = select(AGE_GROUPS.map((x) => [x, x]), age);
     const boardSel = select(BOARDS.map((x) => [x, x]), board);
-    const minSel = select([1, 2, 3, 5].map((n) => [n, `${n}+ events`]), 1);
+    const minSel = select([1, 2, 3, 5].map((n) => [n, `${n}+ competition${n > 1 ? "s" : ""}`]), 2);
     for (const el of [yearSel, statusSel, styleSel, ageSel, boardSel]) {
       el.addEventListener("change", () => go("leaderboard", yearSel.value, statusSel.value, styleSel.value, ageSel.value, boardSel.value));
     }
@@ -623,20 +623,21 @@
       h("p", {}, "Each multi-dance event becomes a set of head-to-heads: a couple beat everyone who finished below them (final placement, or got further before being cut) and lost to everyone above. Couples cut in the same round are ordered by their recall marks, which counts for half as much. Single-dance events aren't included."),
       h("p", {}, "Two couples get one result per competition. If they met in more than one event (say pre-champ and championship), a placement or round reached decides it over a recall-mark difference, and a split counts as a split. Results between finalists of championship events at the U.S. National Amateur Championships count three times as much."),
       h("p", {}, "The rating is the one that best explains every head-to-head in the season (a Bradley-Terry model), so results connect across competitions: if A beats B in one city and B beats C in another, A is rated above C. Couples with few results stay closer to 1500 until there's more evidence."),
-      h("p", {}, "Every result in a style counts toward a couple's rating, including pre-champ, and for Adult also Youth and Under 21 events. But a couple is listed on the Championship board only if they danced a championship event in that age group; couples at pre-champ, novice or rising star level are listed on the Pre-Champ & Novice board. A couple who dances both appears on both."),
+      h("p", {}, "Every result in a style counts toward a couple's rating, including pre-champ, and for Adult also Youth and Under 21 events. But a couple is listed on the Championship board only if they danced a championship event in that age group; couples at pre-champ, novice or rising star level are listed on the Pre-Champ & Novice board. A couple who dances both appears on both. By default a couple needs results at 2 or more competitions to be listed, since one competition can't show how a couple compares across the season."),
       h("p", {}, "Age group and style come from event names, which vary between organizers, so a few events may be grouped imperfectly. A couple is matched across competitions by the same two people or the same two names.")));
     if (!year) { out.append(empty("No seasons loaded yet.")); return; }
     const draw = async () => {
       out.replaceChildren(loading("leaderboard"));
       try {
         const rows = await q(db.from("couple_ratings")
-          .select("leader_id,follower_id,leader_name,follower_name,rating,events,finals,wins,beat,lost_to,last_competed")
+          .select("leader_id,follower_id,leader_name,follower_name,rating,competitions,events,finals,wins,beat,lost_to,last_competed")
           .eq("year", year).eq("status", status).eq("style", style).eq("age_group", age).eq("board", board)
-          .gte("events", Number(minSel.value)).order("rating", { ascending: false }).limit(100));
+          .gte("competitions", Number(minSel.value)).order("rating", { ascending: false }).limit(100));
         out.replaceChildren(rows.length ? table([
           { label: "#", num: true, render: (r) => rows.indexOf(r) + 1 },
           { label: "Couple", render: (r) => [link(`#/dancer/${r.leader_id}`, r.leader_name), " & ", link(`#/dancer/${r.follower_id}`, r.follower_name)] },
           { label: "Rating", num: true, render: (r) => fixed(r.rating, 0) },
+          { label: "Comps", key: "competitions", num: true, title: "Competitions in this division" },
           { label: "Events", key: "events", num: true },
           { label: "Finals", key: "finals", num: true },
           { label: "Wins", key: "wins", num: true },

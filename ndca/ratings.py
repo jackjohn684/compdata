@@ -36,6 +36,7 @@ there matter, but they appear on the Adult boards only through their own adult e
 
 The same couple is recognised across competitions when both people match, OR both names match
 exactly (ndcapremier sometimes gives a dancer a new Server_ID, which splits them in `people`).
+Couples with a dancer in NOT_LISTED are rated but not listed.
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from .divisions import age_group, level, style
+from .parse import name_key
 
 ALL_AGES = "All ages"
 PRIOR_GAMES = 2.0          # virtual wins AND virtual losses against a 1500-rated couple
@@ -63,6 +65,11 @@ BOARD_LEVELS = {"Championship": CHAMPIONSHIP, "Pre-Championship": RESTRICTED,
                 "Novice": RESTRICTED, "Rising Star": RESTRICTED}   # Syllabus: no board
 # Age groups whose events also count toward another age group's ratings.
 FEEDS = {"Adult": ("Adult", "Collegiate", "Youth")}
+# Dancers left off the leaderboards (e.g. not from the US). Their results still count, so
+# beating them still helps a couple's rating; any couple they're part of just isn't listed.
+NOT_LISTED = {name_key(n) for n in (
+    "Marco Sirocchi",
+)}
 STATUSES = {"amateur": ("amateur",), "professional": ("professional",),
             "open": ("amateur", "professional")}   # event category -> leaderboards it counts for
 
@@ -87,6 +94,7 @@ class Result:
 @dataclass
 class CoupleStats:
     events: int = 0
+    competitions: int = 0
     finals: int = 0
     wins: int = 0
     beat: int = 0
@@ -253,14 +261,18 @@ def compute(results: list[Result]) -> list[Division]:
     """Ratings for every (year, status, style, age group), plus each (year, status, style, ALL_AGES)."""
     canon = canonical_couples(results)
     divisions, listed = division_events(results, canon)
+    hidden = {canon[r.couple] for r in results if NOT_LISTED & set(r.names)}
 
     out = []
     for (year, status, st, age), events in sorted(divisions.items()):
         div = Division(year, status, st, age)
-        div.boards = listed[(year, status, st, age)]
+        div.boards = {b: members - hidden for b, members in listed[(year, status, st, age)].items()}
+        comps: dict[Couple, set[int]] = defaultdict(set)
         for rs in events:
             for r in rs:
                 s = div.stats.setdefault(canon[r.couple], CoupleStats())
+                comps[canon[r.couple]].add(r.comp_year_id)
+                s.competitions = len(comps[canon[r.couple]])
                 s.events += 1
                 s.finals += r.final_place is not None
                 s.wins += r.final_place == 1

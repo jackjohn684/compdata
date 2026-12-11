@@ -336,11 +336,11 @@ def replace_couple_ratings(conn: psycopg.Connection, divisions: list) -> int:
                 ranked = sorted(((c, d.stats[c]) for c in members), key=lambda kv: -kv[1].rating)
                 for rank, ((lid, fid), s) in enumerate(ranked, 1):
                     rows.append((d.year, d.status, d.style, d.age_group, board, lid, fid,
-                                 names.get(lid), names.get(fid), round(s.rating, 1), rank, s.events,
+                                 names.get(lid), names.get(fid), round(s.rating, 1), rank, s.competitions, s.events,
                                  s.finals, s.wins, s.beat, s.lost_to, s.last_date))
         cur.execute("delete from couple_ratings")
         _copy(cur, "couple_ratings",
               ("year", "status", "style", "age_group", "board", "leader_id", "follower_id", "leader_name",
-               "follower_name", "rating", "rank", "events", "finals", "wins", "beat", "lost_to",
+               "follower_name", "rating", "rank", "competitions", "events", "finals", "wins", "beat", "lost_to",
                "last_competed"), rows)
     return len(rows)
