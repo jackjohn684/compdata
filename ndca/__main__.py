@@ -14,6 +14,7 @@ import os
 import sys
 import time
 
+from . import compmngr
 from .client import NdcaClient
 from .parse import competition_row
 from .pipeline import scrape_competition
@@ -55,8 +56,19 @@ def cmd_sync(args) -> int:
 
     comp_years = client.comp_years()
     rows = [competition_row(cy) for cy in comp_years if cy.get("Publish_Results")]
+    log.info("%d competitions with published results on ndcapremier.com", len(rows))
+    # Competitions scored with CompMngr instead (e.g. Ohio Star Ball): listed in ndca/compmngr.py,
+    # "published" when their scoresheet file appears or changes.
+    cm_client = compmngr.CompMngrClient()
+    for c in compmngr.COMPETITIONS:
+        try:
+            published = cm_client.published_at(c)
+        except Exception:
+            log.exception("%s: couldn't check comp-mngr.com", c.slug)
+            continue
+        log.info("%s: scoresheets %s", c.slug, f"published {published}" if published else "not published yet")
+        rows.append(compmngr.competition_row(c, published))
     db.upsert_competitions(conn, rows)
-    log.info("%d competitions with published results on the site", len(rows))
 
     if args.force and args.comp:
         by_id = {r["comp_year_id"]: r["results_published_at"] for r in rows}
@@ -82,6 +94,13 @@ def cmd_sync(args) -> int:
                         size, args.max_db_mb)
             break
         try:
+            if cyi in compmngr.BY_ID:
+                parsed, kept, skipped = compmngr.scrape(cm_client, compmngr.BY_ID[cyi])
+                db.replace_competition_results(conn, parsed, published_at,
+                                               len(parsed.events) + sum(skipped.values()), dict(skipped))
+                done += 1
+                log.info("cyi=%s (comp-mngr) stored: kept %s, skipped %s", cyi, dict(kept), dict(skipped))
+                continue
             res = scrape_competition(client, cyi, workers=args.workers)
             db.replace_competition_results(conn, res.parsed, published_at,
                                            res.events_listed, dict(res.skipped))

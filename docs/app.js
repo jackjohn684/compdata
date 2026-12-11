@@ -3,7 +3,7 @@
  * Every view is a fixed, read-only query; visitors only choose people, events and filters.
  * Names come from a third-party site, so they're always inserted as text (never as HTML).
  * Routes:  #/dancer/:id   #/judges-me/:id   #/h2h/:a/:b   #/event/:comp/:event
- *          #/leaderboard/:year/:status/:style/:age   #/judges
+ *          #/leaderboard/:year/:status/:style/:age/:board   #/judges
  */
 (() => {
   "use strict";
@@ -585,13 +585,15 @@
   const STYLES = ["Latin", "Standard", "Smooth", "Rhythm", "Multi-style"];
   const AGE_GROUPS = ["All ages", "Adult", "Collegiate", "Youth", "Junior", "Pre-teen",
     "Senior I", "Senior II", "Senior III", "Senior IV"];
-  async function viewLeaderboard([year, status, style, age], root) {
+  const BOARDS = ["Championship", "Pre-Champ & Novice"];
+  async function viewLeaderboard([year, status, style, age, board], root) {
     const comps = await loadedCompetitions();
     const years = [...new Set(comps.map((c) => c.year).filter(Boolean))].sort((a, b) => b - a);
     year = year || years[0];
     status = status === "professional" ? "professional" : "amateur";
     style = STYLES.includes(style) ? style : "Latin";
     age = AGE_GROUPS.includes(age) ? age : "Adult";
+    board = BOARDS.includes(board) ? board : BOARDS[0];
     const select = (options, value) => {
       const el = h("select", {}, options.map(([v, label]) => h("option", { value: v }, label)));
       el.value = String(value ?? "");
@@ -601,9 +603,10 @@
     const statusSel = select([["amateur", "Amateur"], ["professional", "Professional"]], status);
     const styleSel = select(STYLES.map((x) => [x, x]), style);
     const ageSel = select(AGE_GROUPS.map((x) => [x, x]), age);
+    const boardSel = select(BOARDS.map((x) => [x, x]), board);
     const minSel = select([1, 2, 3, 5].map((n) => [n, `${n}+ events`]), 1);
-    for (const el of [yearSel, statusSel, styleSel, ageSel]) {
-      el.addEventListener("change", () => go("leaderboard", yearSel.value, statusSel.value, styleSel.value, ageSel.value));
+    for (const el of [yearSel, statusSel, styleSel, ageSel, boardSel]) {
+      el.addEventListener("change", () => go("leaderboard", yearSel.value, statusSel.value, styleSel.value, ageSel.value, boardSel.value));
     }
     root.append(h("h1", {}, "Leaderboard"),
       h("p", { class: "intro" }, "Couples ranked by a rating built from who they finished ahead of. Beating strong couples counts for more than winning a small field. 1500 is average; a couple rated 200 points higher is expected to finish ahead about 3 times out of 4."),
@@ -612,6 +615,7 @@
         h("label", { class: "field" }, "Division", statusSel),
         h("label", { class: "field" }, "Style", styleSel),
         h("label", { class: "field" }, "Age group", ageSel),
+        h("label", { class: "field" }, "Level", boardSel),
         h("label", { class: "field" }, "Minimum", minSel)));
     const out = h("div", {});
     root.append(out, h("details", { class: "small muted" },
@@ -619,6 +623,7 @@
       h("p", {}, "Each multi-dance event becomes a set of head-to-heads: a couple beat everyone who finished below them (final placement, or got further before being cut) and lost to everyone above. Couples cut in the same round are ordered by their recall marks, which counts for half as much. Single-dance events aren't included."),
       h("p", {}, "Two couples get one result per competition. If they met in more than one event (say pre-champ and championship), a placement or round reached decides it over a recall-mark difference, and a split counts as a split. Results between finalists of championship events at the U.S. National Amateur Championships count three times as much."),
       h("p", {}, "The rating is the one that best explains every head-to-head in the season (a Bradley-Terry model), so results connect across competitions: if A beats B in one city and B beats C in another, A is rated above C. Couples with few results stay closer to 1500 until there's more evidence."),
+      h("p", {}, "Every result in a style counts toward a couple's rating, including pre-champ, and for Adult also Youth and Under 21 events. But a couple is listed on the Championship board only if they danced a championship event in that age group; couples at pre-champ, novice or rising star level are listed on the Pre-Champ & Novice board. A couple who dances both appears on both."),
       h("p", {}, "Age group and style come from event names, which vary between organizers, so a few events may be grouped imperfectly. A couple is matched across competitions by the same two people or the same two names.")));
     if (!year) { out.append(empty("No seasons loaded yet.")); return; }
     const draw = async () => {
@@ -626,7 +631,7 @@
       try {
         const rows = await q(db.from("couple_ratings")
           .select("leader_id,follower_id,leader_name,follower_name,rating,events,finals,wins,beat,lost_to,last_competed")
-          .eq("year", year).eq("status", status).eq("style", style).eq("age_group", age)
+          .eq("year", year).eq("status", status).eq("style", style).eq("age_group", age).eq("board", board)
           .gte("events", Number(minSel.value)).order("rating", { ascending: false }).limit(100));
         out.replaceChildren(rows.length ? table([
           { label: "#", num: true, render: (r) => rows.indexOf(r) + 1 },

@@ -28,6 +28,12 @@ Head-to-heads between two finalists of a championship-level event at the U.S. Na
 Championships count NATIONALS_FINAL_WEIGHT times as much: a national title means more than a
 win elsewhere, but one result at nationals can still be outweighed by a season of others.
 
+Leaderboards ("boards"): every division's ratings use all of its events, but a couple is LISTED
+on the Championship board only if they danced a championship-level event in that age group, and
+on the Pre-Champ & Novice board only if they danced a pre-champ, novice or rising star event.
+Youth and Under-21 events also count toward the Adult rating (FEEDS), so a couple's results
+there matter, but they appear on the Adult boards only through their own adult events.
+
 The same couple is recognised across competitions when both people match, OR both names match
 exactly (ndcapremier sometimes gives a dancer a new Server_ID, which splits them in `people`).
 """
@@ -50,6 +56,12 @@ NATIONALS_FINAL_WEIGHT = 3.0
 NATIONALS = re.compile(r"\bU\.?\s*S\.?\s+National\s+Amateur", re.IGNORECASE)
 
 Couple = tuple[int, int]   # (leader person_id, follower person_id)
+CHAMPIONSHIP = "Championship"
+RESTRICTED = "Pre-Champ & Novice"
+BOARD_LEVELS = {"Championship": CHAMPIONSHIP, "Pre-Championship": RESTRICTED,
+                "Novice": RESTRICTED, "Rising Star": RESTRICTED}   # Syllabus: no board
+# Age groups whose events also count toward another age group's ratings.
+FEEDS = {"Adult": ("Adult", "Collegiate", "Youth")}
 STATUSES = {"amateur": ("amateur",), "professional": ("professional",),
             "open": ("amateur", "professional")}   # event category -> leaderboards it counts for
 
@@ -143,6 +155,7 @@ class Division:
     style: str
     age_group: str
     stats: dict[Couple, CoupleStats] = field(default_factory=dict)
+    boards: dict[str, set[Couple]] = field(default_factory=lambda: defaultdict(set))
 
 
 def canonical_couples(results: list[Result]) -> dict[Couple, Couple]:
@@ -175,20 +188,31 @@ def compute(results: list[Result]) -> list[Division]:
     for r in results:
         by_event[(r.comp_year_id, r.event_id)].append(r)
 
+    pools: dict[str, list[str]] = defaultdict(list)   # event age group -> divisions it counts in
+    for target, sources in FEEDS.items():
+        for src in sources:
+            pools[src].append(target)
+
     divisions: dict[tuple[int, str, str, str], list[list[Result]]] = defaultdict(list)
+    listed: dict[tuple[int, str, str, str], dict[str, set[Couple]]] = defaultdict(lambda: defaultdict(set))
     for rs in by_event.values():
         first = rs[0]
         st = style(first.event_name)
         if st == "Other" or len(rs) < 2:
             continue
         age = age_group(first.event_name)
+        board = BOARD_LEVELS.get(level(first.event_name))
         for status in STATUSES.get(first.category, ()):
-            divisions[(first.year, status, st, age)].append(rs)
-            divisions[(first.year, status, st, ALL_AGES)].append(rs)
+            for target in {age, ALL_AGES, *pools.get(age, [])}:
+                divisions[(first.year, status, st, target)].append(rs)
+            if board:
+                for target in (age, ALL_AGES):
+                    listed[(first.year, status, st, target)][board].update(canon[r.couple] for r in rs)
 
     out = []
     for (year, status, st, age), events in sorted(divisions.items()):
         div = Division(year, status, st, age)
+        div.boards = listed[(year, status, st, age)]
         # (competition, couple pair) -> every outcome between them there
         met: dict[tuple[int, Couple, Couple], list[tuple[Couple, str, float]]] = defaultdict(list)
         for rs in events:

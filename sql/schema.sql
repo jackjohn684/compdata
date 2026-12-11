@@ -225,7 +225,7 @@ create table if not exists couple_ratings (
     leader_name    text,
     follower_name  text,
     rating         numeric(6,1) not null,            -- Elo scale: 1500 = average
-    rank           integer not null,                 -- within (year, status, style, age_group)
+    rank           integer not null,                 -- within (year, status, style, age_group, board)
     events         integer not null,
     finals         integer not null,
     wins           integer not null,
@@ -234,5 +234,9 @@ create table if not exists couple_ratings (
     last_competed  date,
     primary key (year, status, style, age_group, leader_id, follower_id)
 );
+-- board: which leaderboard the row is listed on (Championship / Pre-Champ & Novice).
+alter table couple_ratings add column if not exists board text not null default 'Championship';
+alter table couple_ratings drop constraint if exists couple_ratings_pkey;
+alter table couple_ratings add primary key (year, status, style, age_group, board, leader_id, follower_id);
 create index if not exists couple_ratings_leader_idx on couple_ratings (leader_id);
 create index if not exists couple_ratings_follower_idx on couple_ratings (follower_id);

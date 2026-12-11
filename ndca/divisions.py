@@ -72,13 +72,14 @@ def style(name: str) -> str:
 # ("PT, JR, YTH Open Champ ... YH M/F Int'l Latin"), and the event's own age code comes last,
 # just before the style. So the LAST marker in the name wins.
 _AGE_RULES: list[tuple[str, re.Pattern]] = [
-    ("Senior IV", re.compile(r"senior\s*(iv|4)\b|\b(SR|S)\s*-?\s*4\b", _I)),
-    ("Senior III", re.compile(r"senior\s*(iii|3)\b|\b(SR|S)\s*-?\s*3\b|\bD\d?\b", _I)),
-    ("Senior II", re.compile(r"senior\s*(ii|2)\b|\b(SR|S)\s*-?\s*2\b|\bC\d?\b", _I)),
-    ("Senior I", re.compile(r"senior(\s*(i|1)\b)?|\b(SR|S)\s*-?\s*1?\b|\bB\d?\b", _I)),
+    # "Senior 4-Dance" is a senior event with four dances, not Senior IV.
+    ("Senior IV", re.compile(r"senior\s*(iv|4)\b(?!\s*-?\s*dance)|\b(SR|S)\s*-?\s*4\b(?!\s*-?\s*dance)|over\s*6[05]\b", _I)),
+    ("Senior III", re.compile(r"senior\s*(iii|3)\b(?!\s*-?\s*dance)|\b(SR|S)\s*-?\s*3\b(?!\s*-?\s*dance)|\bD\d?\b|over\s*5[05]\b", _I)),
+    ("Senior II", re.compile(r"senior\s*(ii|2)\b(?!\s*-?\s*dance)|\b(SR|S)\s*-?\s*2\b(?!\s*-?\s*dance)|\bC\d?\b|over\s*4[05]\b", _I)),
+    ("Senior I", re.compile(r"senior(\s*(i|1)\b(?!\s*-?\s*dance))?|\b(SR|S)\s*-?\s*1?\b(?!\s*-?\s*dance)|\bB\d?\b|over\s*3[05]\b", _I)),
     ("Pre-teen", re.compile(r"pre-?\s*teen|juvenile|\bkids?\b|\bPT\s*-?\d?\b|\bTB\d?\b|\bP\d\b", _I)),
     ("Junior", re.compile(r"junior|\bJR\s*-?\d?\b|\bJ\d?\b", _I)),
-    ("Youth", re.compile(r"youth|\bYTH\b|\bYH\b|\bY\b|high\s*school", _I)),
+    ("Youth", re.compile(r"youth|\bYTH\b|\bYH\b|\bYA?\b|high\s*school", _I)),
     ("Collegiate", re.compile(r"collegiate|college|university|\bCOL\b|under\s*21|\bU-?21\b", _I)),
     ("Adult", re.compile(r"adult|\bA\d?\b", _I)),
 ]

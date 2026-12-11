@@ -87,6 +87,10 @@ All ages). The scraper rebuilds the `couple_ratings` table at the end of every r
 - Each head-to-head counts 1/sqrt(n−1) of a game in an n-couple event, and every couple gets 2
   virtual wins and 2 virtual losses against a 1500 couple, so a single result can't put a
   couple at the top.
+- Two leaderboards per division: **Championship** lists couples who danced a championship-level
+  event in that age group; **Pre-Champ & Novice** lists those who danced pre-champ, novice or
+  rising star. All of a couple's results count toward the rating either way, and Youth and
+  Under 21 events also count toward the Adult rating.
 - Style, age group and level are parsed from event names ([ndca/divisions.py](ndca/divisions.py)).
   Events without an age marker count as Adult. "Open" events (amateur and professional couples)
   count in both leaderboards.
@@ -118,6 +122,23 @@ the key for `people`. It isn't perfect: some dancers have been given a second `S
 - `ndca_number` is filled from the Premier leaderboard feed (`/feed/circuit/season/`), which
   lists everyone ranked in any season with their NDCA number. Unranked dancers have none.
 - Judges have no global ID, so they're matched by name.
+
+## Competitions scored with CompMngr ([ndca/compmngr.py](ndca/compmngr.py))
+
+Some big competitions don't use NDCA Premier. Ohio Star Ball publishes its scoresheets on
+comp-mngr.com: `<slug>_ScoresheetsByPerson.htm` (person list with full names and leaders' bib
+numbers) and `<slug>_scoresheetsbyperson.dat` (every heat's scoresheet: judges' recall marks
+and final placements). The scraper checks the data file every run and loads it when it appears
+or changes (its `Last-Modified` date is the "published" date).
+
+- To add a competition, add a line to `COMPETITIONS` in [ndca/compmngr.py](ndca/compmngr.py)
+  with a new id from 900001 up (ids must never change once loaded).
+- Only multi-dance amateur (`AC-`) and professional events are kept; pro-am (`L-`/`G-`),
+  scholarship series and solos are skipped.
+- CompMngr has no global dancer id, so people are matched by name (see below). Judges are
+  numbered, not named, so they're stored as e.g. "Ohio Star Ball 2026 judge 09" and only
+  compare within that competition.
+- Ohio Star Ball 2026's professional events aren't in the published scoresheets.
 
 ## How the site's API works (undocumented, reverse-engineered from `/results/results.js`)
 
